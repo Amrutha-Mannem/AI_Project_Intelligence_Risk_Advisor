@@ -13,8 +13,7 @@ router = APIRouter(prefix="/api/ingest", tags=["Document Ingestion"])
 
 
 @router.post("/upload", response_model=List[IngestionResult])
-async def upload_documents(files: List[UploadFile] = File(...)):
-    if not files:
+async def upload_documents(files: List[UploadFile] = File(...), project_id: str | None = None):    if not files:
         raise HTTPException(status_code=400, detail="No files provided for upload.")
 
     results: List[IngestionResult] = []
@@ -56,9 +55,10 @@ async def upload_documents(files: List[UploadFile] = File(...)):
             for c in chunks:
                 c.source_name = clean_name
 
-            # Automatically clear any demo sample files so they don't contaminate the real project
-            sample_ids = [c.document_id for c in vector_store.chunks if c.document_id.startswith("sample_")]
-            for s_id in set(sample_ids):
+            # Preserve previously uploaded user documents – keep the full history.
+            # Only clear any demo sample files so they do not mix with real uploads.
+            sample_ids = set(c.document_id for c in vector_store.chunks if c.document_id.startswith("sample_"))
+            for s_id in sample_ids:
                 vector_store.delete_document(s_id)
 
             if chunks:

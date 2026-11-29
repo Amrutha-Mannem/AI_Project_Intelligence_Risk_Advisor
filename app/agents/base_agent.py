@@ -22,11 +22,27 @@ class BaseAgent(ABC):
     def get_relevant_context(self, queries: List[str], top_k: int = 6) -> str:
         """
         Retrieves grounded chunk excerpts across a set of topic queries.
-        Prioritizes user-uploaded documents over sample demo documents.
+        Always isolates to the LATEST uploaded user document only.
+        If no user docs exist, falls back to sample documents.
         """
         import re
-        user_chunks = [c for c in self.vector_store.chunks if not c.document_id.startswith("sample_")]
-        has_user_docs = len(user_chunks) > 0
+
+        # Separate user vs sample chunks
+        all_chunks = self.vector_store.chunks
+        user_chunks = [c for c in all_chunks if not c.document_id.startswith("sample_")]
+
+        if user_chunks:
+            # Always use ONLY the latest uploaded document
+            # Latest = last document_id seen among user_chunks (upload order)
+            latest_doc_id = None
+            seen_ids = []
+            for c in user_chunks:
+                if c.document_id not in seen_ids:
+                    seen_ids.append(c.document_id)
+            latest_doc_id = seen_ids[-1]  # most recently uploaded
+            pool = [c for c in user_chunks if c.document_id == latest_doc_id]
+        else:
+            pool = all_chunks  # fallback to samples
 
         seen_chunks = set()
         context_snippets = []
@@ -34,8 +50,8 @@ class BaseAgent(ABC):
         for q in queries:
             results = self.retriever.retrieve(q, top_k=top_k)
             for chunk, score, citation in results:
-                # If user uploaded documents exist, ONLY include chunks from user uploaded documents!
-                if has_user_docs and chunk.document_id.startswith("sample_"):
+                # Only accept chunks from the active pool
+                if pool and chunk.document_id not in [c.document_id for c in pool]:
                     continue
                 if chunk.chunk_id not in seen_chunks:
                     seen_chunks.add(chunk.chunk_id)
@@ -44,8 +60,8 @@ class BaseAgent(ABC):
                         f"--- Source: {clean_source} (Chunk #{chunk.chunk_index}) ---\n{chunk.content}"
                     )
 
-        if not context_snippets and self.vector_store.chunks:
-            pool = user_chunks if has_user_docs else self.vector_store.chunks
+        # Fallback: if retriever returned nothing from active pool, take first N chunks from pool directly
+        if not context_snippets and pool:
             for chunk in pool[:8]:
                 clean_source = re.sub(r"^doc_[a-f0-9]{8}_", "", chunk.source_name)
                 context_snippets.append(
@@ -53,6 +69,23 @@ class BaseAgent(ABC):
                 )
 
         return "\n\n".join(context_snippets)
+
+    def get_active_document_name(self) -> str:
+        """Returns the clean file name of the latest uploaded user document."""
+        import re
+        user_chunks = [c for c in self.vector_store.chunks if not c.document_id.startswith("sample_")]
+        if not user_chunks:
+            return "Uploaded Document"
+        # Find most recently added doc
+        seen_ids = []
+        for c in user_chunks:
+            if c.document_id not in seen_ids:
+                seen_ids.append(c.document_id)
+        latest_id = seen_ids[-1]
+        for c in user_chunks:
+            if c.document_id == latest_id:
+                return re.sub(r"^doc_[a-f0-9]{8}_", "", c.source_name)
+        return "Uploaded Document"
 
     @abstractmethod
     def run(self, **kwargs) -> Any:
