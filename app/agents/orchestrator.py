@@ -68,6 +68,12 @@ class ProjectIntelligenceOrchestrator:
             total_documents=len(self.vector_store.chunks),
         )
 
+        agents = [self.scope_agent, self.risk_agent, self.blocker_agent, self.doc_agent]
+        unique_engines = list(dict.fromkeys(a.last_engine_used for a in agents))
+        engine_used = unique_engines[0] if len(unique_engines) == 1 else ", ".join(unique_engines)
+        unique_errors = list(dict.fromkeys(a.last_llm_error for a in agents if a.last_llm_error))
+        llm_error = " | ".join(unique_errors) if unique_errors else None
+
         analysis_result = {
             "scope_report": scope_report.model_dump(),
             "risks": [r.model_dump() for r in risks],
@@ -76,8 +82,12 @@ class ProjectIntelligenceOrchestrator:
             "action_items": [a.model_dump() for a in action_items],
             "documentation": doc_bundle.model_dump(),
             "health_report": health_report.model_dump(),
+            "engine_used": engine_used,
+            "llm_error": llm_error,
             "agent_summary": {
-                "active_llm": self.llm.get_active_provider_name(),
+                "active_llm": engine_used,
+                "engine_used": engine_used,
+                "llm_error": llm_error,
                 "total_risks_identified": len(risks),
                 "total_blockers_open": len(blockers),
                 "total_action_items": len(action_items),

@@ -43,7 +43,10 @@ async def get_history_item(run_id: str):
 @router.post("/scope")
 async def run_scope_agent():
     _require_docs()
-    return orchestrator.scope_agent.run().model_dump()
+    data = orchestrator.scope_agent.run().model_dump()
+    data["engine_used"] = orchestrator.scope_agent.last_engine_used
+    data["llm_error"] = orchestrator.scope_agent.last_llm_error
+    return data
 
 
 @router.post("/risks")
@@ -53,6 +56,8 @@ async def run_risk_agent():
     return {
         "risks": [r.model_dump() for r in risks],
         "delivery_forecast": forecast.model_dump(),
+        "engine_used": orchestrator.risk_agent.last_engine_used,
+        "llm_error": orchestrator.risk_agent.last_llm_error,
     }
 
 
@@ -63,6 +68,8 @@ async def run_blocker_agent():
     return {
         "blockers": [b.model_dump() for b in blockers],
         "action_items": [a.model_dump() for a in action_items],
+        "engine_used": orchestrator.blocker_agent.last_engine_used,
+        "llm_error": orchestrator.blocker_agent.last_llm_error,
     }
 
 
@@ -70,4 +77,7 @@ async def run_blocker_agent():
 async def run_documentation_agent():
     _require_docs()
     doc_bundle = orchestrator.doc_agent.run()
-    return doc_bundle.model_dump()
+    data = doc_bundle.model_dump()
+    data["engine_used"] = orchestrator.doc_agent.last_engine_used
+    data["llm_error"] = orchestrator.doc_agent.last_llm_error
+    return data

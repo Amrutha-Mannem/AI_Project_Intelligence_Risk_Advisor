@@ -22,3 +22,5 @@ class ChatResponse(BaseModel):
     citations: List[Citation]
     confidence_score: float
     suggested_followups: List[str]
+    engine_used: str = "Local Heuristic Engine"
+    llm_error: Optional[str] = None

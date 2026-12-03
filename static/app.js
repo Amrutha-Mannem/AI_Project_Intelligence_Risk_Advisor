@@ -68,7 +68,7 @@ async function loadStatus() {
     const d = await r.json();
     const label = document.getElementById("hdr-llm-label");
     if (label) {
-      const provider = d.active_provider || "Local Reasoning Engine";
+      const provider = d.active_provider || "Local Heuristic Engine";
       label.textContent = `Provider: ${provider}`;
       label.style.color = (d.gemini_configured || d.openai_configured) ? "var(--success)" : "var(--text-muted)";
     }
@@ -85,10 +85,10 @@ function renderSysStatus(d) {
     <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px">
       <div class="card card-sm">
         <div class="card-label">Active Provider</div>
-        <div style="font-weight:600;margin-top:4px;color:var(--text)">${d.active_provider || "Local Fallback"}</div>
+        <div style="font-weight:600;margin-top:4px;color:var(--text)">${escHtml(d.active_provider || "Local Heuristic Engine")}</div>
       </div>
       <div class="card card-sm">
-        <div class="card-label">Gemini API Status</div>
+        <div class="card-label">Gemini API Status (${escHtml(d.gemini_model || "gemini-3.8-flash")})</div>
         <div style="margin-top:4px">${d.gemini_configured ? '<span class="badge badge-green">Configured</span>' : '<span class="badge badge-gray">Not Set</span>'}</div>
       </div>
       <div class="card card-sm">
@@ -97,9 +97,10 @@ function renderSysStatus(d) {
       </div>
       <div class="card card-sm">
         <div class="card-label">Vector Storage</div>
-        <div style="margin-top:4px"><span class="badge badge-blue">${d.vector_index_type || "Numpy Dense"}</span></div>
+        <div style="margin-top:4px"><span class="badge badge-blue">${escHtml(d.vector_index_type || "Numpy Dense")}</span></div>
       </div>
-    </div>`;
+    </div>
+    ${d.last_error ? `<div style="margin-top:12px;padding:10px 12px;border-radius:var(--radius-sm);border:1px solid rgba(239,68,68,0.4);background:rgba(239,68,68,0.1);color:#fecaca;font-size:12px"><strong>Last LLM Error:</strong> ${escHtml(d.last_error)}</div>` : ""}`;
 }
 
 // ═══════════════════════════════════════════════════
@@ -261,6 +262,7 @@ async function clearAllDocs() {
 }
 
 function resetViewsToEmpty() {
+  renderEngineBanner(null, null);
   // Reset KPI cards
   setText("kpi-health", "—");
   setText("kpi-grade", "Analysis pending");
@@ -332,7 +334,12 @@ async function runPipeline() {
     currentAnalysis = data;
     renderAnalysis(data);
     loadAnalysisHistory();
-    toast("Full multi-agent analysis complete!", "success");
+    loadStatus();
+    if (data.llm_error) {
+      toast(`LLM failed; produced by ${data.engine_used || "Local Heuristic Engine"}: ${data.llm_error}`, "error");
+    } else {
+      toast(`Analysis complete (${data.engine_used || data.agent_summary?.active_llm || "Local Heuristic Engine"})`, "success");
+    }
   } catch (e) {
     toast("Analysis failed: " + e.message, "error");
   } finally {
@@ -422,7 +429,13 @@ async function runSingleAgent(agentType) {
       throw new Error(err.detail || "Agent execution failed");
     }
     const res = await r.json();
-    toast(`${agentType.toUpperCase()} agent completed`, "success");
+    renderEngineBanner(res.engine_used, res.llm_error);
+    loadStatus();
+    if (res.llm_error) {
+      toast(`${agentType.toUpperCase()} fallback (${res.engine_used || "Local Heuristic Engine"}): ${res.llm_error}`, "error");
+    } else {
+      toast(`${agentType.toUpperCase()} agent completed (${res.engine_used || "Local Heuristic Engine"})`, "success");
+    }
 
     if (agentType === "scope") {
       renderScope(res);
@@ -446,8 +459,21 @@ async function runSingleAgent(agentType) {
 // ═══════════════════════════════════════════════════
 //  RENDER ANALYSIS ACROSS ALL PAGES
 // ═══════════════════════════════════════════════════
+function renderEngineBanner(engineUsed, llmError) {
+  const banner = document.getElementById("llm-error-banner");
+  if (!banner) return;
+  if (llmError) {
+    banner.style.display = "block";
+    banner.innerHTML = `<strong>LLM Call Failed — Fallback Result Produced</strong><br><span>Engine Used: <strong>${escHtml(engineUsed || "Local Heuristic Engine")}</strong></span><br><span>Error: ${escHtml(llmError)}</span>`;
+  } else {
+    banner.style.display = "none";
+    banner.innerHTML = "";
+  }
+}
+
 function renderAnalysis(data) {
   if (!data) return;
+  renderEngineBanner(data.engine_used || data.agent_summary?.engine_used, data.llm_error || data.agent_summary?.llm_error);
   renderHomeProjectDetails(data);
   renderKPIs(data);
   renderHealthDimensions(data.health_report);
@@ -469,6 +495,8 @@ function renderHomeProjectDetails(data) {
   const sFile = document.getElementById("home-source-file");
   const dType = document.getElementById("home-doc-type");
   const iStat = document.getElementById("home-intel-status");
+  const engine = data.engine_used || data.agent_summary?.active_llm || "Local Heuristic Engine";
+  const llmError = data.llm_error || data.agent_summary?.llm_error;
 
   if (pTitle && scope.project_title) {
     pTitle.textContent = scope.project_title;
@@ -484,7 +512,8 @@ function renderHomeProjectDetails(data) {
     dType.textContent = "Parsed & Vector Indexed";
   }
   if (iStat) {
-    iStat.textContent = "Active & Grounded";
+    iStat.textContent = llmError ? `Fallback: ${engine}` : `Engine: ${engine}`;
+    iStat.style.color = llmError ? "var(--warning)" : "var(--success)";
   }
 }
 
@@ -1101,11 +1130,20 @@ async function sendChat() {
         </div>`;
     }
 
-    if (data.confidence_score !== undefined) {
+    if (data.confidence_score !== undefined || data.engine_used) {
       html += `
         <div style="font-size:10.5px;color:var(--text-dim);margin-top:5px">
-          Grounding Confidence: ${(data.confidence_score * 100).toFixed(0)}%
+          Engine: <strong>${escHtml(data.engine_used || "Local Heuristic Engine")}</strong>
+          ${data.confidence_score !== undefined ? ` &bull; Grounding Confidence: ${(data.confidence_score * 100).toFixed(0)}%` : ""}
         </div>`;
+    }
+
+    if (data.llm_error) {
+      html += `
+        <div style="margin-top:6px;padding:6px 8px;border-radius:4px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);color:#fecaca;font-size:11px">
+          <strong>LLM Error (fallback used):</strong> ${escHtml(data.llm_error)}
+        </div>`;
+      toast(`Chat fallback (${data.engine_used}): ${data.llm_error}`, "error");
     }
 
     appendChatBubble("bot", html);

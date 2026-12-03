@@ -71,9 +71,13 @@ User Question:
         )
 
         llm_answer = self.llm.generate_text(prompt, system_instruction=system_instruction)
+        llm_error = self.llm.last_error
 
-        if not llm_answer.strip():
+        if llm_answer.strip():
+            engine_used = self.llm.last_engine
+        else:
             # Heuristic grounded response generator
+            engine_used = "Local Heuristic Engine"
             llm_answer = self._generate_grounded_heuristic_response(query, retrieval_results)
 
         # Confidence calculation based on top retrieval score
@@ -89,6 +93,8 @@ User Question:
             citations=citations,
             confidence_score=round(confidence, 2),
             suggested_followups=followups,
+            engine_used=engine_used,
+            llm_error=llm_error,
         )
 
     def _generate_grounded_heuristic_response(self, query: str, retrieval_results) -> str:

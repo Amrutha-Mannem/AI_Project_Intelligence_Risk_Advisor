@@ -81,6 +81,8 @@ Respond in strictly valid JSON matching this schema:
                     if not item.get("source_reference"): item["source_reference"] = default_doc
                     deliverables.append(Deliverable(**item))
 
+                self.last_engine_used = self.llm.last_engine
+                self.last_llm_error = self.llm.last_error
                 return ScopeReport(
                     project_title=json_data.get("project_title", "Project Intelligence Initiative"),
                     project_objective=json_data.get("project_objective", "Core project initiative based on uploaded documents."),
@@ -91,8 +93,13 @@ Respond in strictly valid JSON matching this schema:
                     summary=json_data.get("summary", "Scope extracted from uploaded artifacts."),
                 )
             except Exception as e:
+                parse_err = f"{self.llm.last_engine} schema error ({e}); fell back to Local Heuristic Engine."
+                self.last_llm_error = f"{self.llm.last_error}; {parse_err}" if self.llm.last_error else parse_err
                 print(f"[ScopeAgent] JSON parse error: {e}. Falling back to dynamic heuristic extractor.")
+        else:
+            self.last_llm_error = self.llm.last_error
 
+        self.last_engine_used = "Local Heuristic Engine"
         return self._heuristic_extraction(context)
 
     def _heuristic_extraction(self, context: str) -> ScopeReport:

@@ -18,6 +18,8 @@ class BaseAgent(ABC):
         self.vector_store = vector_store
         self.retriever = retriever
         self.llm = llm
+        self.last_engine_used: str = "Local Heuristic Engine"
+        self.last_llm_error: Optional[str] = None
 
     def get_relevant_context(self, queries: List[str], top_k: int = 6) -> str:
         """

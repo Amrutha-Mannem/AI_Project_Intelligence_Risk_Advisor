@@ -99,10 +99,17 @@ Respond in strictly valid JSON:
                     risks.append(RiskItem(**item))
 
                 forecast = DeliveryForecast(**json_data["delivery_forecast"])
+                self.last_engine_used = self.llm.last_engine
+                self.last_llm_error = self.llm.last_error
                 return risks, forecast
             except Exception as e:
+                parse_err = f"{self.llm.last_engine} schema error ({e}); fell back to Local Heuristic Engine."
+                self.last_llm_error = f"{self.llm.last_error}; {parse_err}" if self.llm.last_error else parse_err
                 print(f"[RiskAgent] JSON parse error: {e}. Falling back to dynamic heuristic engine.")
+        else:
+            self.last_llm_error = self.llm.last_error
 
+        self.last_engine_used = "Local Heuristic Engine"
         return self._heuristic_analysis(context)
 
     def _heuristic_analysis(self, context: str) -> Tuple[List[RiskItem], DeliveryForecast]:

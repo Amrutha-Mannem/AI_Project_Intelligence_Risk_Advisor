@@ -2,18 +2,25 @@ import uuid
 import shutil
 import re
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from app.config import settings
 from app.ingestion.parser import DocumentParser
 from app.models.document import IngestionResult
 from app.deps import chunker, embedder, vector_store, orchestrator
+from app.api.routes_projects import _load_projects, add_documents_to_project
 
 router = APIRouter(prefix="/api/ingest", tags=["Document Ingestion"])
 
 
 @router.post("/upload", response_model=List[IngestionResult])
-async def upload_documents(files: List[UploadFile] = File(...), project_id: str | None = None):    if not files:
+async def upload_documents(files: List[UploadFile] = File(...), project_id: Optional[str] = None):
+    if project_id is not None:
+        projects = _load_projects()
+        if project_id not in projects:
+            raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+
+    if not files:
         raise HTTPException(status_code=400, detail="No files provided for upload.")
 
     results: List[IngestionResult] = []
@@ -92,6 +99,12 @@ async def upload_documents(files: List[UploadFile] = File(...), project_id: str 
                     message=f"Parsing error: {str(e)}",
                 )
             )
+
+    # Attach successfully uploaded documents to the specified project
+    if project_id is not None:
+        uploaded_doc_ids = [r.document_id for r in results if r.status == "success" and r.document_id]
+        if uploaded_doc_ids:
+            add_documents_to_project(project_id, uploaded_doc_ids)
 
     # Invalidate cached analysis so next run is strictly on the new documents
     if any(r.status == "success" for r in results):

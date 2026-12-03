@@ -83,10 +83,17 @@ Respond in strictly valid JSON:
                     if not a.get("source_reference"): a["source_reference"] = default_doc
                     actions.append(ActionItem(**a))
 
+                self.last_engine_used = self.llm.last_engine
+                self.last_llm_error = self.llm.last_error
                 return blockers, actions
             except Exception as e:
+                parse_err = f"{self.llm.last_engine} schema error ({e}); fell back to Local Heuristic Engine."
+                self.last_llm_error = f"{self.llm.last_error}; {parse_err}" if self.llm.last_error else parse_err
                 print(f"[BlockerAgent] JSON parse error: {e}. Falling back to dynamic heuristic extractor.")
+        else:
+            self.last_llm_error = self.llm.last_error
 
+        self.last_engine_used = "Local Heuristic Engine"
         return self._heuristic_extraction(context)
 
     def _heuristic_extraction(self, context: str) -> Tuple[List[BlockerItem], List[ActionItem]]:

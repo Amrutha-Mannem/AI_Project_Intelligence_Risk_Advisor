@@ -74,6 +74,8 @@ Respond in strictly valid JSON:
             try:
                 user_stories = [UserStory(**item) for item in json_data["user_stories"]]
                 gaps = json_data.get("missing_documentation_gaps", [])
+                self.last_engine_used = self.llm.last_engine
+                self.last_llm_error = self.llm.last_error
                 return DocumentationBundle(
                     user_stories=user_stories,
                     risk_register=risks or [],
@@ -81,8 +83,13 @@ Respond in strictly valid JSON:
                     missing_documentation_gaps=gaps,
                 )
             except Exception as e:
+                parse_err = f"{self.llm.last_engine} schema error ({e}); fell back to Local Heuristic Engine."
+                self.last_llm_error = f"{self.llm.last_error}; {parse_err}" if self.llm.last_error else parse_err
                 print(f"[DocGenAgent] JSON parse error: {e}. Falling back to heuristic generator.")
+        else:
+            self.last_llm_error = self.llm.last_error
 
+        self.last_engine_used = "Local Heuristic Engine"
         return self._heuristic_generation(context, risks, action_items)
 
     def _heuristic_generation(

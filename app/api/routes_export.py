@@ -1,6 +1,7 @@
 from typing import Optional
 from fastapi import APIRouter, Response, HTTPException
 from pydantic import BaseModel
+from app.config import settings
 from app.deps import orchestrator, llm_provider
 
 router = APIRouter(prefix="/api/export", tags=["Export & Settings"])
@@ -20,8 +21,10 @@ async def update_api_keys(req: KeyUpdateRequest):
     return {
         "status": "success",
         "active_provider": llm_provider.get_active_provider_name(),
+        "gemini_model": settings.gemini_model,
         "gemini_configured": bool(llm_provider.gemini_key),
         "openai_configured": bool(llm_provider.openai_key),
+        "last_error": llm_provider.last_error,
     }
 
 
@@ -29,8 +32,10 @@ async def update_api_keys(req: KeyUpdateRequest):
 async def get_system_status():
     return {
         "active_provider": llm_provider.get_active_provider_name(),
+        "gemini_model": settings.gemini_model,
         "gemini_configured": bool(llm_provider.gemini_key),
         "openai_configured": bool(llm_provider.openai_key),
+        "last_error": llm_provider.last_error,
     }
 
 
