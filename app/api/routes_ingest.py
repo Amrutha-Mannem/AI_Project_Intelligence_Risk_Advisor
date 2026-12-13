@@ -125,6 +125,7 @@ async def load_sample_documents():
         raise HTTPException(status_code=404, detail="No sample files found in samples directory.")
 
     results: List[IngestionResult] = []
+    indexed_new_sample = False
 
     for file_path in supported_samples:
         doc_id = f"sample_{file_path.stem[:12]}"
@@ -152,6 +153,7 @@ async def load_sample_documents():
                 chunk_texts = [c.content for c in chunks]
                 embeddings = embedder.embed_documents(chunk_texts)
                 vector_store.add_chunks(chunks, embeddings)
+                indexed_new_sample = True
 
             results.append(
                 IngestionResult(
@@ -180,6 +182,9 @@ async def load_sample_documents():
                 )
             )
 
+    if indexed_new_sample:
+        orchestrator.last_analysis = None
+
     return results
 
 
@@ -187,10 +192,12 @@ async def load_sample_documents():
 async def list_documents() -> List[Dict[str, Any]]:
     """
     Returns summarized list of distinct documents indexed in the vector store.
-    If user has uploaded documents, sample demo files are excluded from the web interface.
+    Test artifacts (test_*) are never shown on the dashboard; sample demo files
+    (sample_*) are only shown when no real user documents are indexed.
     """
-    user_chunks = [c for c in vector_store.chunks if not c.document_id.startswith("sample_")]
-    target_chunks = user_chunks if len(user_chunks) > 0 else vector_store.chunks
+    user_chunks = [c for c in vector_store.chunks if not c.document_id.startswith(("sample_", "test_"))]
+    sample_chunks = [c for c in vector_store.chunks if c.document_id.startswith("sample_")]
+    target_chunks = user_chunks if len(user_chunks) > 0 else sample_chunks
 
     doc_map: Dict[str, Dict[str, Any]] = {}
     for chunk in target_chunks:
@@ -227,4 +234,7 @@ async def delete_document(document_id: str):
 async def clear_all_documents():
     vector_store.clear()
     orchestrator.last_analysis = None
+    orchestrator.persisted_documentation = None
+    if orchestrator.doc_store_path.exists():
+        orchestrator.doc_store_path.unlink()
     return {"status": "success", "message": "Cleared all documents and vector indices."}

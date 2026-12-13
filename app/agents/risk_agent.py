@@ -1,15 +1,41 @@
 import re
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from app.agents.base_agent import BaseAgent
 from app.models.project import RiskItem, DeliveryForecast
+
+
+def _severity_from_labels(probability: str, impact: str, default_score: int = 9) -> int:
+    def _rank(val: str) -> Optional[int]:
+        v = (val or "").lower()
+        if not v or "not specified" in v:
+            return None
+        if "crit" in v or "very high" in v or v.strip() == "5":
+            return 5
+        if "high" in v or v.strip() == "4":
+            return 4
+        if "med" in v or v.strip() == "3":
+            return 3
+        if "low" in v or v.strip() in ("1", "2"):
+            return 2
+        return None
+
+    p_r = _rank(probability)
+    i_r = _rank(impact)
+    if p_r is not None and i_r is not None:
+        return max(1, min(25, p_r * i_r))
+    if p_r is not None:
+        return max(1, min(25, p_r * 3))
+    if i_r is not None:
+        return max(1, min(25, 3 * i_r))
+    return default_score
 
 
 class RiskForecastAgent(BaseAgent):
     """
     Risk Detection and Delivery Forecasting Agent.
-    Specializes in identifying technical, schedule, dependency, and resource vulnerabilities,
-    computing quantitative risk severity matrix scores (P x I: 1-25),
-    and forecasting delivery variance strictly grounded in uploaded project documents.
+    Identifies technical, schedule, dependency, and resource vulnerabilities,
+    computes quantitative risk severity matrix scores (1-25), and grounds every
+    risk in the actual source file and supporting sentence.
     """
 
     def __init__(self, vector_store, retriever, llm):
@@ -21,84 +47,76 @@ class RiskForecastAgent(BaseAgent):
             llm=llm,
         )
 
-    def run(self) -> Tuple[List[RiskItem], DeliveryForecast]:
+    def run(self, document_ids: Optional[List[str]] = None) -> Tuple[List[RiskItem], DeliveryForecast]:
         context = self.get_relevant_context(
             [
                 "risks technical challenges schedule delay bottlenecks blockers critical path",
-                "dependencies third-party api external vendor resource constraints turnover",
+                "dependencies third-party api waiting external vendor resource constraints",
                 "scope creep incomplete requirements missed deadlines bug backlog testing delays",
             ],
             top_k=6,
+            document_ids=document_ids,
         )
 
         prompt = f"""
 You are an expert Project Risk Manager and Delivery Forecasting Agent.
-Analyze the following project document excerpts and:
-1. Identify all project risks across Technical, Schedule, Resource, Scope Creep, Dependency, and External categories.
+Analyze the following project document excerpts strictly without inventing facts:
+1. Identify risks across Technical, Schedule, Resource, Scope Creep, Dependency, and External categories.
    For each risk provide:
    - id (e.g. RSK-01)
    - risk_title
    - description
+   - cause (explicit cause from text, or "Not specified")
    - category (technical | schedule | resource | scope_creep | dependency | external)
-   - probability (High | Medium | Low)
-   - impact (High | Medium | Low)
-   - severity_score (integer from 1 to 25, calculated as probability 1-5 multiplied by impact 1-5)
-   - early_warning_signs (list of strings)
-   - mitigation_strategy
-   - contingency_plan
+   - probability (explicit High/Medium/Low if stated, otherwise "Not specified" or "Suggested: Medium")
+   - impact (explicit High/Medium/Low if stated, otherwise "Suggested: Medium" or "Suggested: High")
+   - severity_score (integer from 1 to 25)
+   - early_warning_signs (list of strings from the documents)
+   - mitigation_strategy (prefix with "Suggested: " if proposed by AI)
+   - owner (explicit owner from text, or "Not specified")
    - status (identified | mitigating | resolved)
-   - source_reference (MUST be the exact file name from '--- Source: <filename> ---' where this risk was detected)
+   - source_reference (exact filename from '--- Source: <filename> ---' containing the evidence)
+   - supporting_sentence (verbatim sentence from that file)
 
 2. Provide a Delivery Forecast:
    - forecast_status (On Track | At Risk | Critical Delay)
    - predicted_delay_days (integer estimate, 0 if on track)
    - confidence_level (float between 0.1 and 1.0)
-   - critical_path_factors (list of strings)
-   - forecast_narrative (concise paragraph)
+   - critical_path_factors (list of strings from documents)
+   - forecast_narrative (concise paragraph citing actual facts)
    - recommendations (list of actionable steps)
 
 Document Context:
 {context}
 
-Respond in strictly valid JSON:
-{{
-  "risks": [
-    {{
-      "id": "RSK-01",
-      "risk_title": "...",
-      "description": "...",
-      "category": "technical",
-      "probability": "High",
-      "impact": "High",
-      "severity_score": 20,
-      "early_warning_signs": ["..."],
-      "mitigation_strategy": "...",
-      "contingency_plan": "...",
-      "status": "identified",
-      "source_reference": "..."
-    }}
-  ],
-  "delivery_forecast": {{
-    "forecast_status": "At Risk",
-    "predicted_delay_days": 7,
-    "confidence_level": 0.85,
-    "critical_path_factors": ["..."],
-    "forecast_narrative": "...",
-    "recommendations": ["..."]
-  }}
-}}
+Respond in strictly valid JSON matching that schema.
 """
-        json_data = self.llm.generate_json(prompt, system_instruction="You are a strict risk assessment agent. Ground all risks directly in the uploaded text excerpts.")
+        json_data = self.llm.generate_json(
+            prompt,
+            system_instruction="You are a strict risk assessment agent. Ground all risks directly in the uploaded text excerpts.",
+        )
         if json_data and "risks" in json_data and "delivery_forecast" in json_data:
             try:
-                default_doc = self.vector_store.chunks[0].source_name if self.vector_store.chunks else "Uploaded Document"
                 risks = []
-                for item in json_data["risks"]:
-                    if not item.get("source_reference"):
-                        item["source_reference"] = default_doc
+                for idx, item in enumerate(json_data["risks"], 1):
+                    support = item.get("supporting_sentence") or item.get("description") or item.get("risk_title", "")
+                    item["source_reference"] = self.validate_source_reference(
+                        item.get("source_reference"), support, document_ids=document_ids
+                    )
+                    item.setdefault("supporting_sentence", support)
+                    item.setdefault("id", f"RSK-{idx:02d}")
+                    item.setdefault("cause", "Not specified")
+                    item.setdefault("owner", "Not specified")
+                    item.setdefault("probability", "Not specified")
+                    item.setdefault("impact", "Suggested: Medium")
+                    if "severity_score" not in item or not item["severity_score"]:
+                        item["severity_score"] = _severity_from_labels(item["probability"], item["impact"])
                     risks.append(RiskItem(**item))
 
-                forecast = DeliveryForecast(**json_data["delivery_forecast"])
+                fc_raw = json_data["delivery_forecast"]
+                fc_raw.setdefault("delay_estimate_label", "Estimated")
+                fc_raw.setdefault("confidence_label", "Estimated")
+                forecast = DeliveryForecast(**fc_raw)
                 self.last_engine_used = self.llm.last_engine
                 self.last_llm_error = self.llm.last_error
                 return risks, forecast
@@ -110,181 +128,200 @@ Respond in strictly valid JSON:
             self.last_llm_error = self.llm.last_error
 
         self.last_engine_used = "Local Heuristic Engine"
-        return self._heuristic_analysis(context)
+        return self._heuristic_analysis(context, document_ids=document_ids)
 
-    def _heuristic_analysis(self, context: str) -> Tuple[List[RiskItem], DeliveryForecast]:
-        context_lower = context.lower()
-        lines = [l.strip() for l in context.splitlines() if l.strip()]
-        primary_doc = self.get_active_document_name()
+    def _heuristic_analysis(self, context: str, document_ids: Optional[List[str]] = None) -> Tuple[List[RiskItem], DeliveryForecast]:
+        pool = self.get_active_pool(document_ids=document_ids)
+        if not pool or not context.strip():
+            return [], DeliveryForecast(
+                forecast_status="On Track",
+                predicted_delay_days=0,
+                delay_estimate_label="Estimated",
+                confidence_level=0.0,
+                confidence_label="Estimated",
+                critical_path_factors=[],
+                forecast_narrative="No project documents available to analyze risks.",
+                recommendations=[],
+            )
 
         risks: List[RiskItem] = []
         critical_factors: List[str] = []
         delay_days = 0
+        seen_signatures = set()
 
-        # Helper to find which uploaded file contains keywords
-        def _find_source(keywords: List[str]) -> str:
-            for chunk in self.vector_store.chunks:
-                txt = chunk.content.lower()
-                if any(k in txt for k in keywords):
-                    return chunk.source_name
-            return primary_doc
+        # Walk chunk by chunk, sentence by sentence so every risk preserves its true source_reference
+        for chunk in pool:
+            clean_file = self.clean_doc_name(chunk.source_name)
+            # Split into sentences or standalone lines
+            raw_segments = re.split(r"(?<=[.!?])\s+|\n+", chunk.content)
+            for idx, seg in enumerate(raw_segments):
+                sent = re.sub(r"^[-*#\d\.\s]+", "", seg).strip()
+                if len(sent) < 12 or sent.startswith("--- Source:"):
+                    continue
+                s_lower = sent.lower()
 
-        # Pattern 1: API / Third Party Integration
-        if any(w in context_lower for w in ["api rate limit", "third-party", "vendor", "external api", "integration failure", "quota", "timeout"]):
-            src = _find_source(["api", "rate limit", "third-party", "vendor", "endpoint"])
-            risks.append(
-                RiskItem(
-                    id="RSK-01",
-                    risk_title="Third-Party API Dependency & Quota Bottlenecks",
-                    description="Heavy reliance on external services or third-party APIs without caching and fallback mechanisms.",
-                    category="dependency",
-                    probability="High",
-                    impact="High",
-                    severity_score=20,
-                    early_warning_signs=["HTTP 429 rate limit errors", "Provider status incidents", "Latency spikes"],
-                    mitigation_strategy="Implement local fallback, caching layers, and client retry backoff.",
-                    contingency_plan="Switch automatically to secondary endpoint or cached response repository.",
-                    status="identified",
-                    source_reference=src,
-                )
-            )
-            critical_factors.append("API service latency and dependency rate limits")
-            delay_days += 5
+                # Check adjacent sentence for cascading context (e.g. "API is not available. Frontend team is waiting for it.")
+                next_sent = raw_segments[idx + 1].strip() if idx + 1 < len(raw_segments) else ""
+                combined_l = f"{s_lower} {next_sent.lower()}".strip()
 
-        # Pattern 2: Schedule / Missed Deadlines / Scope Creep
-        if any(w in context_lower for w in ["deadline", "delay", "behind schedule", "milestone slip", "overdue", "late", "timeline"]):
-            src = _find_source(["deadline", "delay", "behind schedule", "sprint", "meeting", "slip"])
-            risks.append(
-                RiskItem(
-                    id="RSK-02",
-                    risk_title="Milestone Delivery Slippage on Core Features",
-                    description="Project documents indicate timeline pressures or sprint deliverable delays.",
-                    category="schedule",
-                    probability="High",
-                    impact="Medium",
-                    severity_score=15,
-                    early_warning_signs=["Sprint velocity dropping", "Spillover tasks accumulating across sprints"],
-                    mitigation_strategy="Scope triage: convert nice-to-have features into post-release backlog items.",
-                    contingency_plan="Reallocate team engineering pairs to unblock critical path modules.",
-                    status="mitigating",
-                    source_reference=src,
-                )
-            )
-            critical_factors.append("Sprint velocity variance and task spillover")
-            delay_days += 7
+                # 1. API / Dependency Availability & Waiting Cascade
+                if (
+                    any(k in s_lower for k in ["not available", "unavailable", "rate limit", "http 429", "throttling", "failing", "waiting on", "third-party", "external api", "timeout"])
+                    or ("waiting for" in next_sent.lower() and ("api" in s_lower or "service" in s_lower or "endpoint" in s_lower))
+                ):
+                    support = sent if not ("waiting for" in next_sent.lower()) else f"{sent} {next_sent}".strip()
+                    sig = re.sub(r"\W+", "", sent[:45].lower())
+                    if sig in seen_signatures:
+                        continue
+                    seen_signatures.add(sig)
 
-        # Pattern 3: Resource / Team Skill Constraints
-        if any(w in context_lower for w in ["unassigned", "single point of failure", "skill gap", "turnover", "workload", "bottleneck"]):
-            src = _find_source(["unassigned", "assignee", "task", "backlog", "resource", "bottleneck"])
-            risks.append(
-                RiskItem(
-                    id="RSK-03",
-                    risk_title="Key-Person Dependency & Resource Constraints",
-                    description="Critical modules have single assignees without peer knowledge cross-training.",
-                    category="resource",
-                    probability="Medium",
-                    impact="High",
-                    severity_score=16,
-                    early_warning_signs=["Task bottlenecking around one developer", "PR reviews stalling"],
-                    mitigation_strategy="Mandate architecture documentation, peer code pairing, and shared ownership.",
-                    contingency_plan="Cross-train adjacent engineers on critical path modules.",
-                    status="identified",
-                    source_reference=src,
-                )
-            )
-            critical_factors.append("Developer bandwidth saturation")
-            delay_days += 4
+                    # Build descriptive title grounded in actual words
+                    api_match = re.search(r"(?:the\s+)?([A-Za-z0-9_-]+\s+api|external\s+api|third-party\s+api|api\s+contract\s+specifications)", support, re.I)
+                    dep_name = api_match.group(1).strip() if api_match else "API / dependency"
+                    wait_match = re.search(r"([A-Za-z0-9_-]+(?:\s+team)?)\s+(?:is\s+)?waiting\s+(?:for|on)", support, re.I)
+                    impacted = f"may affect {wait_match.group(1).strip()} integration" if wait_match else "delay may impact downstream integration"
 
-        # Pattern 4: Incomplete Documentation & Spec Ambiguity
-        if any(w in context_lower for w in ["tbd", "unclear", "missing requirement", "incomplete", "vague", "assumption"]):
-            src = _find_source(["tbd", "unclear", "specification", "proposal", "srs", "incomplete"])
-            risks.append(
-                RiskItem(
-                    id="RSK-04",
-                    risk_title="Ambiguous Requirements & Scope Creep",
-                    description="Document excerpts contain TBD items or unspecified acceptance criteria, risking rework.",
-                    category="scope_creep",
-                    probability="Medium",
-                    impact="Medium",
-                    severity_score=12,
-                    early_warning_signs=["Frequent requirement debates in standups", "Mid-sprint task re-definitions"],
-                    mitigation_strategy="Hold backlog grooming sessions with strict Definition of Ready (DoR).",
-                    contingency_plan="Lock Milestone 1 scope and defer dynamic revisions to Milestone 2.",
-                    status="identified",
-                    source_reference=src,
-                )
-            )
-            critical_factors.append("Requirement ambiguity requiring rework")
-            delay_days += 3
+                    sev_match = re.search(r"Severity\s*(\d{1,2})\s*/\s*25", support, re.I)
+                    sev_score = int(sev_match.group(1)) if sev_match else 16
+                    prob = "High" if sev_score >= 18 else "Not specified"
+                    imp = "High" if "blocking" in combined_l or "waiting" in combined_l else "Suggested: High"
 
-        # Dynamic fallback: scan lines for any project risk statements
-        if not risks and lines:
-            for line in lines:
-                clean = re.sub(r"^[-*#\d\.\s]+", "", line).strip()
-                if len(clean) > 20 and not clean.startswith("--- Source:"):
-                    line_l = clean.lower()
-                    if any(w in line_l for w in ["risk", "concern", "challenge", "threat", "vulnerability", "limitation", "fail", "security", "cost"]):
-                        risks.append(
-                            RiskItem(
-                                id=f"RSK-{len(risks)+1:02d}",
-                                risk_title=clean[:60],
-                                description=clean,
-                                category="technical",
-                                probability="Medium",
-                                impact="Medium",
-                                severity_score=12,
-                                early_warning_signs=["Identified in project documentation review"],
-                                mitigation_strategy="Active monitoring and peer review during sprint cycles.",
-                                contingency_plan="Define fallback mitigation procedures.",
-                                status="identified",
-                                source_reference=primary_doc,
-                            )
+                    owner_m = re.search(r"\b([A-Z][a-z]+(?:\s+[Tt]eam)?)\s+(?:will|is|reported|to)\b", support)
+                    owner = owner_m.group(1) if owner_m else "Not specified"
+
+                    risks.append(
+                        RiskItem(
+                            id=f"RSK-{len(risks)+1:02d}",
+                            risk_title=f"{dep_name.title()} delay {impacted}",
+                            description=support,
+                            cause=sent,
+                            category="dependency",
+                            probability=prob,
+                            impact=imp,
+                            severity_score=min(25, max(1, sev_score)),
+                            early_warning_signs=[sent],
+                            mitigation_strategy="Suggested: Track dependency delivery milestone and decouple downstream integration with interface contracts/mocks.",
+                            owner=owner,
+                            status="identified",
+                            source_reference=clean_file,
+                            supporting_sentence=support,
+                            review_status="draft",
                         )
-                        critical_factors.append(clean[:50])
-                        delay_days += 3
-                        if len(risks) >= 3:
-                            break
+                    )
+                    critical_factors.append(support[:90])
+                    delay_days += 4
+                    continue
 
-        # Standard operational baseline if documents are clean
-        if not risks:
-            risks = [
-                RiskItem(
-                    id="RSK-01",
-                    risk_title="Cross-Document Synchronization Variance",
-                    description="Asynchronous updates between project artifacts may lead to conflicting timeline assumptions.",
-                    category="schedule",
-                    probability="Low",
-                    impact="Medium",
-                    severity_score=6,
-                    early_warning_signs=["Inconsistent dates between SRS and sprint notes"],
-                    mitigation_strategy="Execute automated vector re-indexing upon new document ingestion.",
-                    status="identified",
-                    source_reference=primary_doc,
-                )
-            ]
+                # 2. Explicit Schedule Slip / Delay / Overdue
+                if any(k in s_lower for k in ["slip", "behind schedule", "delay", "overdue", "blocked", "risk"]):
+                    sig = re.sub(r"\W+", "", sent[:45].lower())
+                    if sig in seen_signatures:
+                        continue
+                    seen_signatures.add(sig)
 
-        # Determine overall forecast
-        if delay_days >= 10:
-            status = "Critical Delay"
-            narrative = f"Project exhibits significant schedule pressure with estimated {delay_days} days of deliverable delay across critical path bottlenecks."
-        elif delay_days > 0:
+                    # Extract numeric days if mentioned in sentence
+                    days_m = re.search(r"(\d+)\s*(?:to\s*\d+\s*)?days?", sent, re.I)
+                    if days_m:
+                        delay_days = max(delay_days, int(days_m.group(1)))
+                    else:
+                        delay_days += 2
+
+                    sev_m = re.search(r"Severity\s*(\d{1,2})\s*/\s*25", sent, re.I)
+                    sev_score = int(sev_m.group(1)) if sev_m else 12
+                    prob = "Not specified"
+                    imp = "Suggested: High" if sev_score >= 15 else "Suggested: Medium"
+                    owner_m = re.search(r"Owner:\s*([A-Za-z]+)", sent, re.I)
+                    owner = owner_m.group(1) if owner_m else "Not specified"
+
+                    cat = "schedule"
+                    if "test" in s_lower or "automation" in s_lower:
+                        cat = "technical"
+                    elif "drift" in s_lower or "unclear" in s_lower or "tbd" in s_lower:
+                        cat = "scope_creep"
+                    elif "single" in s_lower or "dependency" in s_lower or "bottleneck" in s_lower:
+                        cat = "resource"
+
+                    risks.append(
+                        RiskItem(
+                            id=f"RSK-{len(risks)+1:02d}",
+                            risk_title=sent[:75],
+                            description=sent,
+                            cause=sent,
+                            category=cat,
+                            probability=prob,
+                            impact=imp,
+                            severity_score=min(25, max(1, sev_score)),
+                            early_warning_signs=[sent],
+                            mitigation_strategy="Suggested: Review mitigation and owner assignment during sprint checkpoint.",
+                            owner=owner,
+                            status="identified",
+                            source_reference=clean_file,
+                            supporting_sentence=sent,
+                            review_status="draft",
+                        )
+                    )
+                    critical_factors.append(sent[:90])
+                    continue
+
+                # 3. Resource / Key-person / Unassigned / Missing tests / Drift
+                if any(k in s_lower for k in ["sole engineer", "key-person", "unassigned", "missing test", "no automated", "drift", "tbd", "incomplete", "bottleneck"]):
+                    sig = re.sub(r"\W+", "", sent[:45].lower())
+                    if sig in seen_signatures:
+                        continue
+                    seen_signatures.add(sig)
+
+                    sev_m = re.search(r"Severity\s*(\d{1,2})\s*/\s*25", sent, re.I)
+                    sev_score = int(sev_m.group(1)) if sev_m else 12
+                    risks.append(
+                        RiskItem(
+                            id=f"RSK-{len(risks)+1:02d}",
+                            risk_title=sent[:75],
+                            description=sent,
+                            cause=sent,
+                            category="resource" if ("engineer" in s_lower or "unassigned" in s_lower) else "technical",
+                            probability="Not specified",
+                            impact="Suggested: Medium",
+                            severity_score=min(25, max(1, sev_score)),
+                            early_warning_signs=[sent],
+                            mitigation_strategy="Suggested: Pair ownership / add automated verification and Definition of Ready checks.",
+                            owner="Not specified",
+                            status="identified",
+                            source_reference=clean_file,
+                            supporting_sentence=sent,
+                            review_status="draft",
+                        )
+                    )
+                    critical_factors.append(sent[:90])
+
+        # Determine overall forecast strictly from detected risks/delays
+        if delay_days >= 10 or len([r for r in risks if r.severity_score >= 15]) >= 2:
+            status = "Critical Delay" if delay_days >= 10 else "At Risk"
+            narrative = (
+                f"Estimated schedule impact of {delay_days} days across {len(risks)} document-grounded risk(s)."
+            )
+        elif delay_days > 0 or len(risks) > 0:
             status = "At Risk"
-            narrative = f"Moderate schedule risks detected; estimated delay buffer is {delay_days} days. Proactive mitigation is recommended."
+            narrative = (
+                f"Detected {len(risks)} risk(s) in uploaded artifacts (estimated {delay_days} days variance)."
+            )
         else:
             status = "On Track"
-            narrative = "Project milestones and deliverables are within acceptable variance thresholds. No critical schedule delays identified."
+            narrative = "No explicit schedule risks or delays detected in the uploaded documents."
 
+        confidence_val = round(min(0.85, 0.45 + 0.08 * len(risks)), 2) if risks else 0.5
         forecast = DeliveryForecast(
             forecast_status=status,
             predicted_delay_days=delay_days,
-            confidence_level=0.88,
-            critical_path_factors=critical_factors or ["Standard delivery schedule execution"],
+            delay_estimate_label="Estimated",
+            confidence_level=confidence_val,
+            confidence_label="Estimated",
+            critical_path_factors=critical_factors[:6] or ["No critical path bottlenecks identified in artifacts"],
             forecast_narrative=narrative,
             recommendations=[
-                "Prioritize high-severity risk mitigation items during sprint planning.",
-                "Verify third-party API dependencies and resource allocations.",
-                "Review critical path bottlenecks in weekly progress reviews.",
-            ],
+                "Suggested: Review identified risks and assign explicit owners/mitigations where marked Not specified.",
+            ]
+            if risks
+            else [],
         )
 
-        return risks, forecast
+        return risks[:10], forecast

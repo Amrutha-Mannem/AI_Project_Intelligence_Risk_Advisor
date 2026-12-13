@@ -135,6 +135,41 @@ def create_agile_template():
             "(PDF/JSON) so I can share insights with my team.",
             "SHOULD HAVE", "US-07", "Amrutha Varshini", "3 - Completed"
         ),
+        (
+            "Sprint 6", "Sprint 6", "US-11",
+            "As a user, I want the conversational assistant refactored into explicit "
+            "retrieve(question), augment(question, chunks), and generate(prompt) steps "
+            "with groundedness threshold guardrails so unsupported questions are rejected.",
+            "MUST HAVE", "US-08", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 6", "Sprint 6", "US-12",
+            "As a user, I want intent-based chat queries (blockers, risks, action items, "
+            "scope, deadlines, health) to combine matching agent outputs with retrieved "
+            "chunks and cite every source file.",
+            "MUST HAVE", "US-11", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 6", "Sprint 6", "US-13",
+            "As a user, I want expandable citation source cards, a Grounded/Not Found "
+            "badge, starter questions, and a 6-step 'How this answer was made' workflow "
+            "panel in the dashboard chat UI.",
+            "MUST HAVE", "US-11", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 6", "Sprint 6", "US-14",
+            "As a user, I want a qualitative dimension-by-dimension project health "
+            "breakdown (Scope Clarity, Timeline Risk cascades, Blocker Volume count and "
+            "age, and overall Healthy/Needs attention/Several issues tiers).",
+            "MUST HAVE", "US-07", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 6", "Sprint 6", "US-15",
+            "As a user, I want to review generated User Stories, Risk Register, Action Items, "
+            "and Pending Decisions with supporting sentences, edit/approve/reject controls persisted "
+            "to disk, and CSV/Markdown/JSON export with an approved-items-only option.",
+            "MUST HAVE", "US-10", "Amrutha Varshini", "3 - Completed"
+        ),
     ]
 
     status_dv = DataValidation(
@@ -186,6 +221,7 @@ def create_agile_template():
         ("Sprint 3", 2, 2, "100%"),
         ("Sprint 4", 2, 2, "100%"),
         ("Sprint 5", 2, 2, "100%"),
+        ("Sprint 6", 5, 5, "100%"),
     ]
     for ri, row in enumerate(sprint_data, 2):
         for ci, val in enumerate(row, 1):
@@ -484,6 +520,85 @@ def create_unit_test_plan():
             "document summaries.",
             "Pass"
         ),
+        (
+            11,
+            "RAG Retrieval returns relevant project chunks",
+            "Call retrieve('What are the current blockers?') after indexing sample "
+            "project documents in a temporary VectorStore.",
+            "HybridRetriever should return relevant chunks above the similarity "
+            "threshold with source file, snippet, and score populated.",
+            "Retrieval passes threshold and returns chunks from sprint_meeting_notes.txt "
+            "with score >= 0.28.",
+            "As expected — retrieve() passed the similarity threshold and returned "
+            "ranked chunks from sprint_meeting_notes.txt with scores and snippets.",
+            "Pass"
+        ),
+        (
+            12,
+            "Out-of-scope question returns grounded=false",
+            "POST /api/chat with an unrelated question ('What is the recipe for "
+            "chocolate cake?') while project samples are indexed.",
+            "The groundedness guardrail should reject chunks below threshold and "
+            "never invoke the LLM or invent an answer.",
+            "Response returns grounded=false, confidence=0.0, empty sources[], and a "
+            "message stating the uploaded documents do not contain this information.",
+            "As expected — groundedness guardrail rejected the out-of-scope query, "
+            "skipped LLM invocation, and returned grounded=false.",
+            "Pass"
+        ),
+        (
+            13,
+            "Blocker question surfaces sample blockers with citations",
+            "Query 'What are the current blockers?' through the Conversational "
+            "Project Intelligence Assistant with samples/ indexed.",
+            "Intent routing should combine BlockerActionAgent output with retrieved "
+            "chunks and cite source documents.",
+            "Response returns grounded=true, intent='blockers', non-empty sources[] "
+            "(file, snippet, score), and mentions rate limits/API specs from sprint_meeting_notes.txt.",
+            "As expected — the assistant surfaced the HTTP 429 and API spec blockers "
+            "along with sprint_meeting_notes.txt source citations.",
+            "Pass"
+        ),
+        (
+            14,
+            "Health explanation answers 'Why is the project at risk?'",
+            "Run explicit retrieve -> augment -> generate on 'Why is the project "
+            "at risk?' with samples/ indexed.",
+            "Assistant should route to HealthScorer and explain Scope Clarity, "
+            "Timeline Risk (dependency cascades), and Blocker Volume (count & age).",
+            "Generated answer includes Scope Clarity, Timeline Risk, Blocker Volume, "
+            "and overall condition tier with grounded=true.",
+            "As expected — the assistant explained project condition across all "
+            "qualitative dimensions with grounded sources.",
+            "Pass"
+        ),
+        (
+            15,
+            "Chat workflow trace and session history endpoint",
+            "POST multiple queries to /api/chat reusing session_id, then call "
+            "GET /api/chat/workflow-trace?session_id=...",
+            "Server should preserve session history and return trace steps "
+            "(question, retrieval, context, response).",
+            "API returns HTTP 200 with session_id, 2 traces, 4 history turns, and "
+            "6-step workflow metadata.",
+            "As expected — session continuity and workflow-trace endpoint returned "
+            "complete step-by-step RAG traces and history.",
+            "Pass"
+        ),
+        (
+            16,
+            "Documentation Agent class examples, review persistence, and CSV export",
+            "Run DocumentationGeneratorAgent on Test 1 (payment API), Test 2 "
+            "(student attendance), and sprint_meeting_notes.txt in temp VectorStore; "
+            "approve/reject items and test /api/export/csv?approved_only=true.",
+            "Standalone Documentation Agent populates stories, risks with cause/owner, "
+            "actions with matching owners/dates, pending decisions, and persists edits across reload.",
+            "All class example assertions pass without API key, unrelated docs produce zero "
+            "hardcoded FinRelief/APSRTC text, and exports filter by approved_only cleanly.",
+            "As expected — 33/33 automated tests passed with verified source attribution, "
+            "persisted review status, and CSV/Markdown/JSON exports.",
+            "Pass"
+        ),
     ]
 
     result_dv = DataValidation(
@@ -536,11 +651,11 @@ def create_unit_test_plan():
         ("RAG Pipeline",              1, 1, 0, "100%"),
         ("Risk & Schedule Agent",     1, 1, 0, "100%"),
         ("Project Health Scoring",    1, 1, 0, "100%"),
-        ("Conversational Assistant",  1, 1, 0, "100%"),
+        ("Conversational Assistant",  6, 6, 0, "100%"),
         ("Blocker Detection Agent",   1, 1, 0, "100%"),
         ("Action Item Agent",         1, 1, 0, "100%"),
-        ("Export Module",             1, 1, 0, "100%"),
-        ("TOTAL",                    10,10, 0, "100%"),
+        ("Export Module",             2, 2, 0, "100%"),
+        ("TOTAL",                    16,16, 0, "100%"),
     ]
     for ri, row in enumerate(summary, 2):
         for ci, val in enumerate(row, 1):

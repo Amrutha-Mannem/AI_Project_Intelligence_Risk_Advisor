@@ -1,7 +1,98 @@
 import html
 import pytest
 from fastapi.testclient import TestClient
+
+import app.api.routes_ingest as routes_ingest
+import app.api.routes_projects as routes_projects
+import app.api.routes_rag as routes_rag
+import app.api.routes_chat as routes_chat
+import app.api.routes_agents as routes_agents
+import app.api.routes_health as routes_health
+import app.api.routes_export as routes_export
+from app.config import settings
+from app.rag.chunker import DocumentChunker
+from app.rag.embedder import Embedder
+from app.rag.vector_store import VectorStore
+from app.rag.retriever import HybridRetriever
+from app.agents.llm_provider import LLMProvider
+from app.agents.orchestrator import ProjectIntelligenceOrchestrator
+from app.assistant.chat import ProjectIntelligenceAssistant
 from main import app
+
+
+@pytest.fixture(scope="module", autouse=True)
+def isolated_api_state(tmp_path_factory):
+    """Isolate API tests from user's live data/indices, data/uploads, and data/projects.json."""
+    tmp = tmp_path_factory.mktemp("api_store")
+    store = VectorStore(index_dir=tmp / "indices")
+    store.clear()
+    embedder = Embedder()
+    chunker = DocumentChunker()
+    retriever = HybridRetriever(store, embedder)
+    llm = LLMProvider()
+    llm.gemini_client = None
+    llm.openai_key = ""
+    orch = ProjectIntelligenceOrchestrator(store, retriever, llm)
+    ast = ProjectIntelligenceAssistant(store, retriever, llm, orchestrator=orch)
+
+    orig_upload_dir = settings.upload_dir
+    orig_projects_file = routes_projects.PROJECTS_FILE
+    orig_refs = (
+        routes_ingest.chunker,
+        routes_ingest.embedder,
+        routes_ingest.vector_store,
+        routes_ingest.orchestrator,
+        routes_rag.vector_store,
+        routes_rag.retriever,
+        routes_chat.assistant,
+        routes_agents.orchestrator,
+        routes_agents.vector_store,
+        routes_health.orchestrator,
+        routes_health.vector_store,
+        routes_export.orchestrator,
+        routes_export.llm_provider,
+    )
+
+    test_upload_dir = tmp / "uploads"
+    test_upload_dir.mkdir(parents=True, exist_ok=True)
+    settings.upload_dir = test_upload_dir
+    routes_projects.PROJECTS_FILE = tmp / "projects.json"
+
+    routes_ingest.chunker = chunker
+    routes_ingest.embedder = embedder
+    routes_ingest.vector_store = store
+    routes_ingest.orchestrator = orch
+    routes_rag.vector_store = store
+    routes_rag.retriever = retriever
+    routes_chat.assistant = ast
+    routes_agents.orchestrator = orch
+    routes_agents.vector_store = store
+    routes_health.orchestrator = orch
+    routes_health.vector_store = store
+    routes_export.orchestrator = orch
+    routes_export.llm_provider = llm
+
+    try:
+        yield
+    finally:
+        settings.upload_dir = orig_upload_dir
+        routes_projects.PROJECTS_FILE = orig_projects_file
+        (
+            routes_ingest.chunker,
+            routes_ingest.embedder,
+            routes_ingest.vector_store,
+            routes_ingest.orchestrator,
+            routes_rag.vector_store,
+            routes_rag.retriever,
+            routes_chat.assistant,
+            routes_agents.orchestrator,
+            routes_agents.vector_store,
+            routes_health.orchestrator,
+            routes_health.vector_store,
+            routes_export.orchestrator,
+            routes_export.llm_provider,
+        ) = orig_refs
+
 
 client = TestClient(app)
 
@@ -9,7 +100,98 @@ client = TestClient(app)
 def test_root_index():
     response = client.get("/")
     assert response.status_code == 200
-    assert "AI Project Intelligence & Risk Advisor" in html.unescape(response.text)
+    page = html.unescape(response.text)
+    assert "AI Project Intelligence & Risk Advisor" in page
+    assert all(
+        panel_id in page
+        for panel_id in ("kpi-health", "kpi-risks", "kpi-actions", "scope-objective-text", "forecast-panel")
+    )
+    assert 'data-page="page-blockers"' in page
+    assert 'data-tab="blockers"' not in page
+    assert 'data-tab="decisions"' not in page
+
+
+def test_incremental_upload_updates_knowledge_base_and_invalidates_analysis():
+    first = client.post(
+        "/api/ingest/upload",
+        files=[("files", ("initial_notes.txt", b"Orion project objective is to automate the release checklist.", "text/plain"))],
+    )
+    assert first.status_code == 200
+    first_id = first.json()[0]["document_id"]
+    routes_ingest.orchestrator.last_analysis = {"health_report": {"overall_score": 99}}
+
+    second = client.post(
+        "/api/ingest/upload",
+        files=[("files", ("sprint_update.md", b"Orion update: Nova release deployment is blocked by the vendor API quota.", "text/markdown"))],
+    )
+    assert second.status_code == 200
+    second_id = second.json()[0]["document_id"]
+
+    assert routes_ingest.orchestrator.last_analysis is None
+    stats = client.get("/api/rag/stats").json()
+    assert {first_id, second_id}.issubset({chunk.document_id for chunk in routes_ingest.vector_store.chunks})
+    assert stats["total_documents"] >= 2
+    search = client.post("/api/rag/search", json={"query": "Nova release deployment vendor API quota", "top_k": 5})
+    assert search.status_code == 200
+    assert any(item["source_name"] == "sprint_update.md" for item in search.json()["results"])
+
+    client.delete(f"/api/ingest/documents/{first_id}")
+    client.delete(f"/api/ingest/documents/{second_id}")
+
+
+def test_loading_new_samples_invalidates_cached_analysis(tmp_path, monkeypatch):
+    (tmp_path / "demo_update.txt").write_text(
+        "Project Polaris has a new demo status update.", encoding="utf-8"
+    )
+    monkeypatch.setattr(settings, "samples_dir", tmp_path)
+    routes_ingest.orchestrator.last_analysis = {"health_report": {"overall_score": 99}}
+
+    response = client.post("/api/ingest/load-samples")
+
+    assert response.status_code == 200
+    result = response.json()[0]
+    assert result["status"] == "success"
+    assert routes_ingest.orchestrator.last_analysis is None
+    client.delete(f"/api/ingest/documents/{result['document_id']}")
+
+
+def test_full_analysis_api_returns_dashboard_insights():
+    uploaded = client.post(
+        "/api/ingest/upload",
+        files=[
+            (
+                "files",
+                (
+                    "orion_status.md",
+                    (
+                        "# Orion Reporting Project\n"
+                        "## Objective\nBuild a reporting dashboard for release managers.\n"
+                        "## In Scope\n- Provide an interactive release status dashboard.\n"
+                        "## Deliverables\n- Dashboard and API integration by 2026-12-20.\n"
+                        "## Current Blockers\n- Vendor API credentials are pending and block integration.\n"
+                        "## Action Items\n- Maya will obtain vendor API credentials by 2026-12-15.\n"
+                    ).encode(),
+                    "text/markdown",
+                ),
+            )
+        ],
+    )
+    assert uploaded.status_code == 200
+    doc_id = uploaded.json()[0]["document_id"]
+    analysis = client.post("/api/agents/run", json={"document_ids": [doc_id]})
+    assert analysis.status_code == 200
+    data = analysis.json()
+    assert 0 <= data["health_report"]["overall_score"] <= 100
+    assert data["scope_report"]["project_title"]
+    assert isinstance(data["risks"], list)
+    assert isinstance(data["action_items"], list)
+    assert data["delivery_forecast"]["forecast_status"]
+
+    chat = client.post("/api/chat", json={"query": "What is blocking the Orion project?", "top_k": 5})
+    assert chat.status_code == 200
+    assert chat.json()["grounded"] is True
+    assert chat.json()["sources"]
+    client.delete(f"/api/ingest/documents/{doc_id}")
 
 
 def test_system_status():
@@ -38,12 +220,11 @@ def test_chat_query():
 
 def test_export_markdown():
     response = client.get("/api/export/markdown")
-    # If analysis has been run, returns markdown
     if response.status_code == 200:
         assert "# AI Project Intelligence & Risk Advisor Report" in response.text
 
 
-def test_projects_and_upload_attach(tmp_path):
+def test_projects_and_upload_attach():
     # Unknown project returns 404
     bad_upload = client.post(
         "/api/ingest/upload?project_id=nonexistent_proj",
@@ -70,18 +251,13 @@ def test_projects_and_upload_attach(tmp_path):
     assert proj_resp.status_code == 200
     assert doc_id in proj_resp.json()["document_ids"]
 
-    # Clean up test project and doc
     client.delete(f"/api/ingest/documents/{doc_id}")
     client.delete(f"/api/projects/{project_id}")
 
 
 def test_llm_config_and_error_reporting():
-    from app.config import settings
-    from app.deps import llm_provider
-
     assert settings.gemini_model == "gemini-3.8-flash"
 
-    # Upload a temporary doc so chat & agents run against real chunks
     up = client.post(
         "/api/ingest/upload",
         files=[("files", ("llm_test.txt", b"The payment API is delayed and needs review.", "text/plain"))],
@@ -89,7 +265,6 @@ def test_llm_config_and_error_reporting():
     assert up.status_code == 200
     doc_id = up.json()[0]["document_id"]
 
-    # Simulate an active Gemini client that raises an error
     class FailingModels:
         def generate_content(self, **kwargs):
             raise RuntimeError("Simulated Gemini outage")
@@ -97,13 +272,13 @@ def test_llm_config_and_error_reporting():
     class FailingClient:
         models = FailingModels()
 
-    orig_client = llm_provider.gemini_client
-    orig_openai = llm_provider.openai_key
+    orig_client = routes_export.llm_provider.gemini_client
+    orig_openai = routes_export.llm_provider.openai_key
     try:
-        llm_provider.gemini_client = FailingClient()
-        llm_provider.openai_key = ""
+        routes_export.llm_provider.gemini_client = FailingClient()
+        routes_export.llm_provider.openai_key = ""
 
-        resp = client.post("/api/chat/query", json={"query": "What is the status?", "top_k": 2})
+        resp = client.post("/api/chat/query", json={"query": "Why is the payment API delayed and needing review?", "top_k": 2})
         assert resp.status_code == 200
         data = resp.json()
         assert data["engine_used"] == "Local Heuristic Engine"
@@ -116,6 +291,6 @@ def test_llm_config_and_error_reporting():
         assert agent_data["engine_used"] == "Local Heuristic Engine"
         assert "Simulated Gemini outage" in (agent_data["llm_error"] or "")
     finally:
-        llm_provider.gemini_client = orig_client
-        llm_provider.openai_key = orig_openai
+        routes_export.llm_provider.gemini_client = orig_client
+        routes_export.llm_provider.openai_key = orig_openai
         client.delete(f"/api/ingest/documents/{doc_id}")

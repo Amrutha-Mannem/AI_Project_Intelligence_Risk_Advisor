@@ -5,7 +5,11 @@
 //  GLOBAL STATE
 // ═══════════════════════════════════════════════════
 let currentAnalysis = null;
+let currentDocumentation = null;
+let currentDocTab = "stories";
+let editingDocKey = null;
 let chatHistory = [];
+let chatSessionId = null;
 
 // ═══════════════════════════════════════════════════
 //  APPLICATION INITIALIZATION
@@ -119,6 +123,9 @@ async function loadDocuments() {
     if (sbChunks) sbChunks.textContent = totalChunks;
     if (sbDocs)   sbDocs.textContent   = `${docs.length} document${docs.length !== 1 ? "s" : ""} indexed`;
 
+    renderDocSourceSelector(docs);
+    renderAnalysisDocSelector(docs);
+
     if (!docs.length) {
       if (listEl) listEl.innerHTML = `<div class="empty"><p>No documents indexed yet. Upload project files or load sample data.</p></div>`;
       return;
@@ -147,8 +154,9 @@ async function loadDocuments() {
                   <td><span class="badge badge-blue">${escHtml(d.file_type.toUpperCase())}</span></td>
                   <td><span style="font-weight:600">${d.chunks_count}</span> chunks</td>
                   <td style="color:var(--text-muted)">${(d.total_chars / 1000).toFixed(1)} KB</td>
-                  <td style="text-align:right">
-                    <button class="btn btn-danger btn-sm" onclick="deleteDoc('${d.document_id}')">Remove</button>
+                  <td style="text-align:right;white-space:nowrap">
+                    <button class="btn btn-primary btn-sm" onclick="analyzeSingleDoc('${escHtml(d.document_id)}')" style="margin-right:6px">Analyze</button>
+                    <button class="btn btn-danger btn-sm" onclick="deleteDoc('${escHtml(d.document_id)}')">Remove</button>
                   </td>
                 </tr>`).join("")}
             </tbody>
@@ -222,9 +230,15 @@ async function uploadFiles(files) {
         </div>`).join("");
     }
 
-    const successCount = results.filter(res => res.status === "success").length;
-    toast(`${successCount} document(s) uploaded and indexed`, "success");
-    loadDocuments();
+    const successDocs = results.filter(res => res.status === "success");
+    toast(`${successDocs.length} document(s) uploaded and indexed`, "success");
+    await loadDocuments();
+    if (successDocs.length) {
+      currentAnalysis = null;
+      resetViewsToEmpty();
+      loadAnalysisHistory();
+      toast("Knowledge base updated. Run analysis again to refresh project insights.", "info");
+    }
   } catch (e) {
     if (resultsEl) {
       resultsEl.innerHTML = `<div style="padding:10px;background:rgba(239,68,68,0.1);color:var(--danger);border-radius:4px;font-size:12px">Upload failed: ${escHtml(e.message)}</div>`;
@@ -239,8 +253,18 @@ async function loadSamples() {
     const r = await fetch("/api/ingest/load-samples", { method: "POST" });
     if (!r.ok) throw new Error(await r.text());
     const results = await r.json();
-    toast(`${results.length} sample artifacts indexed successfully`, "success");
-    loadDocuments();
+    const newSamples = results.some(res =>
+      res.status === "success" && res.message.startsWith("Successfully indexed sample")
+    );
+    if (newSamples) {
+      currentAnalysis = null;
+      resetViewsToEmpty();
+      loadAnalysisHistory();
+      toast("Sample knowledge base updated. Run analysis to refresh project insights.", "info");
+    } else {
+      toast(`${results.length} sample artifacts already indexed`, "info");
+    }
+    await loadDocuments();
   } catch (e) {
     toast("Could not load samples: " + e.message, "error");
   }
@@ -263,6 +287,11 @@ async function clearAllDocs() {
 
 function resetViewsToEmpty() {
   renderEngineBanner(null, null);
+  setText("home-project-title", "No Analysis Run Yet");
+  setText("home-project-desc", "Upload project documents or load sample data, then run analysis to refresh insights grounded in your files.");
+  setText("home-source-file", "Not specified");
+  setText("home-doc-type", "Awaiting analysis");
+  setText("home-intel-status", "Ready");
   // Reset KPI cards
   setText("kpi-health", "—");
   setText("kpi-grade", "Analysis pending");
@@ -308,12 +337,39 @@ function resetViewsToEmpty() {
 
   const st = document.getElementById("stories-panel");
   if (st) st.innerHTML = `<div class="empty"><p>Run analysis to generate user stories.</p></div>`;
+
+  currentDocumentation = null;
+  renderDocumentationReview(null);
 }
 
 // ═══════════════════════════════════════════════════
 //  MULTI-AGENT EXECUTION PIPELINE
 // ═══════════════════════════════════════════════════
-async function runPipeline() {
+function renderAnalysisDocSelector(docs) {
+  const sel = document.getElementById("analysis-doc-select");
+  if (!sel) return;
+  const prev = sel.value;
+  if (!docs || !docs.length) {
+    sel.innerHTML = `<option value="">All Documents (0)</option>`;
+    return;
+  }
+  sel.innerHTML = `<option value="">All Documents (${docs.length}; may mix projects)</option>` +
+    docs.map(d => `<option value="${escHtml(d.document_id)}">${escHtml(d.file_name)}</option>`).join("");
+  if (prev && docs.some(d => d.document_id === prev)) {
+    sel.value = prev;
+  }
+}
+
+async function analyzeSingleDoc(docId) {
+  const sel = document.getElementById("analysis-doc-select");
+  const previousSelection = sel?.value || "";
+  if (sel) sel.value = docId;
+  await runPipeline(docId);
+  if (sel) sel.value = previousSelection;
+  navigateTo("page-scope");
+}
+
+async function runPipeline(explicitDocId = null) {
   const btnHeader = document.getElementById("btn-run-pipeline");
   const btnAgents = document.getElementById("btn-agents-run");
   [btnHeader, btnAgents].forEach(b => {
@@ -323,9 +379,16 @@ async function runPipeline() {
     }
   });
 
-  toast("Executing 4-agent collaborative intelligence pipeline...", "info");
+  const selVal = typeof explicitDocId === "string" && explicitDocId ? explicitDocId : document.getElementById("analysis-doc-select")?.value;
+  const payload = selVal ? { document_ids: [selVal] } : {};
+
+  toast(selVal ? "Analyzing selected document..." : "Executing 4-agent collaborative intelligence pipeline...", "info");
   try {
-    const r = await fetch("/api/agents/run", { method: "POST" });
+    const r = await fetch("/api/agents/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
     if (!r.ok) {
       const err = await r.json();
       throw new Error(err.detail || "Pipeline failed");
@@ -351,11 +414,26 @@ async function runPipeline() {
 async function checkExistingAnalysis() {
   try {
     const r = await fetch("/api/agents/latest");
-    if (!r.ok) return;
-    const data = await r.json();
-    if (data && data.health_report && data.status !== "empty") {
-      currentAnalysis = data;
-      renderAnalysis(data);
+    if (r.ok) {
+      const data = await r.json();
+      if (data && data.health_report && data.status !== "empty") {
+        currentAnalysis = data;
+        renderAnalysis(data);
+        return;
+      }
+      if (data && data.documentation && data.status === "partial") {
+        currentDocumentation = data.documentation;
+        renderDocumentationReview(data.documentation);
+        return;
+      }
+    }
+    const dr = await fetch("/api/agents/documentation");
+    if (dr.ok) {
+      const d = await dr.json();
+      if (d && d.status !== "empty") {
+        currentDocumentation = d;
+        renderDocumentationReview(d);
+      }
     }
   } catch (e) {
     console.error("checkExistingAnalysis error:", e);
@@ -423,7 +501,13 @@ async function loadAnalysisHistory() {
 async function runSingleAgent(agentType) {
   toast(`Running ${agentType} agent...`, "info");
   try {
-    const r = await fetch(`/api/agents/${agentType}`, { method: "POST" });
+    const selVal = document.getElementById("analysis-doc-select")?.value;
+    const payload = selVal ? { document_ids: [selVal] } : {};
+    const r = await fetch(`/api/agents/${agentType}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
     if (!r.ok) {
       const err = await r.json();
       throw new Error(err.detail || "Agent execution failed");
@@ -448,8 +532,10 @@ async function runSingleAgent(agentType) {
       renderActions(res.action_items);
       navigateTo("page-blockers");
     } else if (agentType === "documentation") {
+      currentDocumentation = res;
       renderStories(res.user_stories);
-      navigateTo("page-agents");
+      renderDocumentationReview(res);
+      navigateTo("page-documentation");
     }
   } catch (e) {
     toast(`Agent error: ${e.message}`, "error");
@@ -484,6 +570,10 @@ function renderAnalysis(data) {
   renderBlockers(data.blockers);
   renderActions(data.action_items);
   renderStories(data.documentation?.user_stories);
+  if (data.documentation) {
+    currentDocumentation = data.documentation;
+    renderDocumentationReview(data.documentation);
+  }
 }
 
 // 0. Active Home Project Details
@@ -505,7 +595,7 @@ function renderHomeProjectDetails(data) {
     pDesc.textContent = scope.project_objective;
   }
   if (sFile) {
-    const src = risks[0]?.source_reference || scope.in_scope_items?.[0]?.source_reference || "Uploaded Artifact";
+    const src = risks[0]?.source_reference || scope.in_scope_items?.[0]?.source_reference || "Not specified";
     sFile.textContent = src;
   }
   if (dType) {
@@ -533,7 +623,10 @@ function renderKPIs(data) {
       : h.overall_score >= 50 ? "var(--warning)"
       : "var(--danger)";
   }
-  if (kpiGrade) kpiGrade.textContent = h.health_grade ? `Health Grade: ${h.health_grade}` : "Analysis complete";
+  if (kpiGrade) {
+    const tier = h.overall_tier ? `${h.overall_tier} • ` : "";
+    kpiGrade.textContent = h.health_grade ? `${tier}Grade: ${h.health_grade}` : "Analysis complete";
+  }
 
   setText("kpi-risks", risks.length);
   const highRisks = risks.filter(r => r.severity_score >= 15).length;
@@ -546,7 +639,7 @@ function renderKPIs(data) {
   setText("kpi-actions", actions.length);
 }
 
-// 2. Health Dimensions
+// 2. Health Dimensions (Quantitative + Qualitative Breakdown)
 function renderHealthDimensions(h) {
   const el = document.getElementById("dim-bars");
   if (!el) return;
@@ -554,18 +647,49 @@ function renderHealthDimensions(h) {
     el.innerHTML = `<div class="empty"><p>No dimension scores available.</p></div>`;
     return;
   }
-  el.innerHTML = h.categories.map(cat => {
-    const score = cat.score || 0;
-    const color = score >= 80 ? "var(--success)" : score >= 60 ? "var(--warning)" : "var(--danger)";
-    return `
-      <div class="dim-row">
-        <div class="dim-label">${escHtml(cat.category_name)}</div>
-        <div class="dim-track">
-          <div class="dim-fill" style="width:${score}%;background:${color}"></div>
-        </div>
-        <div class="dim-pct" style="color:${color}">${score}%</div>
-      </div>`;
-  }).join("");
+
+  const tier = h.overall_tier || (h.overall_score >= 80 ? "Healthy" : h.overall_score >= 55 ? "Needs attention" : "Several issues");
+  const tierBadge = tier === "Healthy" ? "badge-green" : tier === "Needs attention" ? "badge-amber" : "badge-red";
+  const breakdown = (h.dimension_breakdown && h.dimension_breakdown.length)
+    ? h.dimension_breakdown
+    : h.categories.map(c => ({
+        dimension: c.category_name,
+        category_name: c.category_name,
+        score: c.score,
+        status: c.status,
+        qualitative_status: c.qualitative_status || c.status,
+        explanation: c.explanation || (c.findings || []).join(" • "),
+        findings: c.findings || [],
+      }));
+
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border)">
+      <span style="font-size:11.5px;color:var(--text-muted)">Current Condition Tier</span>
+      <span class="badge ${tierBadge}">${escHtml(tier)}</span>
+    </div>
+    ${breakdown.map(dim => {
+      const score = dim.score || 0;
+      const color = score >= 80 ? "var(--success)" : score >= 60 ? "var(--warning)" : "var(--danger)";
+      const qStatus = dim.qualitative_status || dim.status || "";
+      const qLower = qStatus.toLowerCase();
+      const qBadge = (qLower === "clear" || qLower === "healthy" || qLower === "on track")
+        ? "badge-green"
+        : (qLower === "watch" || qLower === "needs attention")
+          ? "badge-amber"
+          : "badge-red";
+      return `
+        <div class="qual-dim-card">
+          <div class="dim-row" style="margin-bottom:6px">
+            <div class="dim-label" style="color:var(--text);font-weight:600">${escHtml(dim.dimension || dim.category_name)}</div>
+            <div class="dim-track">
+              <div class="dim-fill" style="width:${score}%;background:${color}"></div>
+            </div>
+            <div class="dim-pct" style="color:${color}">${score}%</div>
+            <span class="badge ${qBadge}">${escHtml(qStatus)}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">${escHtml(dim.explanation || (dim.findings || []).join(" • "))}</div>
+        </div>`;
+    }).join("")}`;
 }
 
 // 3. Delivery Forecast
@@ -635,13 +759,13 @@ function renderScope(s) {
   if (objTextEl) {
     objTextEl.innerHTML = `
       <div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:4px">
-        ${escHtml(s.project_title || "Enterprise Software Initiative")}
+        ${escHtml(s.project_title || "Project title not specified")}
       </div>
       <div style="font-size:13px;color:var(--text);line-height:1.6;margin-bottom:8px">
-        ${escHtml(s.project_objective || "Establish an intelligent project intelligence and risk advisory platform.")}
+        ${escHtml(s.project_objective || "Not specified in the selected documents.")}
       </div>
       <div style="font-size:11.5px;color:var(--text-dim)">
-        <strong>Target Stakeholders:</strong> ${escHtml(s.target_audience || "Engineering teams, product owners, and leadership")}
+        <strong>Target Stakeholders:</strong> ${escHtml(s.target_audience || "Not specified")}
       </div>`;
   }
 
@@ -727,7 +851,7 @@ function renderScope(s) {
   if (outEl) {
     const outItems = s.out_of_scope_items || [];
     if (!outItems.length) {
-      outEl.innerHTML = `<div class="empty"><p>No out-of-scope boundaries defined.</p></div>`;
+      outEl.innerHTML = `<div class="empty"><p>No explicit out-of-scope boundaries were found in the selected documents.</p></div>`;
     } else {
       outEl.innerHTML = `
         <div class="tbl-wrap">
@@ -792,16 +916,18 @@ function renderRisks(risks, forecast) {
                 <td>
                   <div style="font-weight:600;color:var(--text)">${escHtml(r.risk_title)}</div>
                   <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${escHtml(r.description || "")}</div>
+                  ${r.cause && r.cause !== "Not specified" ? `<div style="font-size:11px;color:var(--text-dim);margin-top:2px"><strong>Cause:</strong> ${escHtml(r.cause)}</div>` : ""}
+                  ${r.owner && r.owner !== "Not specified" ? `<div style="font-size:11px;color:var(--text-dim)"><strong>Owner:</strong> ${escHtml(r.owner)}</div>` : ""}
                 </td>
-                <td><span class="source-tag">${escHtml(r.source_reference || "Uploaded Artifact")}</span></td>
+                <td><span class="source-tag">${escHtml(r.source_reference || "Not specified")}</span></td>
                 <td><span class="badge badge-gray">${escHtml(r.category || "General")}</span></td>
-                <td style="font-size:11.5px">${escHtml(r.probability || "Med")}</td>
-                <td style="font-size:11.5px">${escHtml(r.impact || "Med")}</td>
+                <td style="font-size:11.5px">${escHtml(r.probability || "Not specified")}</td>
+                <td style="font-size:11.5px">${escHtml(r.impact || "Not specified")}</td>
                 <td>
                   <span class="sev-pill ${sevClass}">${score} (${sevLabel})</span>
                 </td>
                 <td><span class="badge badge-blue">${escHtml((r.status || "identified").toUpperCase())}</span></td>
-                <td style="font-size:12px;color:var(--text);line-height:1.4">${escHtml(r.mitigation_strategy || "Standard monitoring")}</td>
+                <td style="font-size:12px;color:var(--text);line-height:1.4">${escHtml(r.mitigation_strategy || "Not specified")}</td>
               </tr>`;
           }).join("")}
         </tbody>
@@ -921,7 +1047,7 @@ function renderBlockers(blockers) {
   const el = document.getElementById("blockers-panel");
   if (!el) return;
   if (!blockers || !blockers.length) {
-    el.innerHTML = `<div class="empty"><p>No blockers detected across project documents.</p></div>`;
+    el.innerHTML = `<div class="empty"><p>No blockers or documented unresolved limitations were found in the selected documents.</p></div>`;
     return;
   }
   el.innerHTML = `
@@ -976,6 +1102,7 @@ function renderActions(actions) {
             <th>Priority</th>
             <th>Due Date</th>
             <th>Status</th>
+            <th>Source Document</th>
           </tr>
         </thead>
         <tbody>
@@ -986,10 +1113,11 @@ function renderActions(actions) {
               <tr>
                 <td style="font-family:monospace;color:var(--text-dim)">${escHtml(a.id || "ACT")}</td>
                 <td style="font-weight:500;color:var(--text)">${escHtml(a.task_description)}</td>
-                <td style="color:var(--text)">${escHtml(a.assignee || "Team")}</td>
-                <td><span class="badge ${pBadge}">${escHtml((a.priority || "Med").toUpperCase())}</span></td>
-                <td style="color:var(--text-muted);font-size:11.5px">${escHtml(a.due_date || "Sprint End")}</td>
-                <td><span class="badge badge-gray">${escHtml((a.status || "todo").toUpperCase())}</span></td>
+                <td style="color:var(--text)">${escHtml(a.assignee || "Not specified")}</td>
+                <td><span class="badge ${pBadge}">${escHtml((a.priority || "Not specified").toUpperCase())}</span></td>
+                <td style="color:var(--text-muted);font-size:11.5px">${escHtml(a.due_date || "Not specified")}</td>
+                <td><span class="badge badge-gray">${escHtml((a.status || "Pending").toUpperCase())}</span></td>
+                <td><span class="source-tag">${escHtml(a.source_reference || "Not specified")}</span></td>
               </tr>`;
           }).join("")}
         </tbody>
@@ -1016,8 +1144,8 @@ function renderStories(stories) {
             </div>
             <div style="display:flex;gap:6px;align-items:center">
               <span class="badge badge-gray" style="font-family:monospace">${escHtml(s.epic_tag || "Feature")}</span>
-              <span class="badge badge-blue">${s.estimated_story_points || 3} Story Points</span>
-              <span class="badge badge-amber">${escHtml(s.priority || "Must Have")}</span>
+              ${s.estimated_story_points ? `<span class="badge badge-blue">${escHtml(s.estimated_story_points)} pts</span>` : ""}
+              <span class="badge badge-amber">${escHtml(s.priority || "Not specified")}</span>
             </div>
           </div>
           <div style="background:var(--surface);padding:10px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);font-size:12.5px;margin-bottom:10px;line-height:1.6">
@@ -1025,6 +1153,7 @@ function renderStories(stories) {
             <div style="margin-bottom:2px"><strong style="color:var(--text-muted)">I want to</strong> <span style="color:#60a5fa">${escHtml(s.i_want_to)}</span>,</div>
             <div><strong style="color:var(--text-muted)">So that</strong> <span style="color:var(--success)">${escHtml(s.so_that)}</span>.</div>
           </div>
+          ${s.source_reference ? `<div style="font-size:11px;color:var(--text-dim);margin-bottom:6px">Source: <span class="source-tag">${escHtml(s.source_reference)}</span></div>` : ""}
           <div>
             <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-dim);margin-bottom:6px">Gherkin Acceptance Criteria:</div>
             <ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:5px">
@@ -1037,6 +1166,352 @@ function renderStories(stories) {
           </div>
         </div>`).join("")}
     </div>`;
+}
+
+// ═══════════════════════════════════════════════════
+//  DOCUMENTATION GENERATION & REVIEW SCREEN
+// ═══════════════════════════════════════════════════
+function renderDocSourceSelector(docs) {
+  const container = document.getElementById("doc-selector-list");
+  if (!container) return;
+  if (!docs || !docs.length) {
+    container.innerHTML = `<span style="font-size:12px;color:var(--text-dim)">No indexed documents yet.</span>`;
+    return;
+  }
+  container.innerHTML = docs.map(d => `
+    <label class="doc-select-pill">
+      <input type="checkbox" class="doc-src-cb" value="${escHtml(d.document_id)}">
+      <span>${escHtml(d.file_name)}</span>
+      <span style="font-size:10px;color:var(--text-dim)">(${d.chunks_count || 0})</span>
+    </label>
+  `).join("");
+}
+
+function getSelectedDocIds() {
+  const cbs = Array.from(document.querySelectorAll(".doc-src-cb:checked"));
+  return cbs.map(cb => cb.value).filter(Boolean);
+}
+
+async function generateDocumentation() {
+  const btn = document.getElementById("btn-generate-docs");
+  const topBtn = document.getElementById("btn-generate-docs-top");
+  const selectedIds = getSelectedDocIds();
+  if (!selectedIds.length) {
+    toast("Select one or more source documents from a single project before generating.", "info");
+    return;
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spin"></span> Generating...`;
+  }
+  if (topBtn) {
+    topBtn.disabled = true;
+    topBtn.innerHTML = `<span class="spin"></span> Generating...`;
+  }
+  toast("Running Documentation Generation workflow...", "info");
+  try {
+    const r = await fetch("/api/agents/documentation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document_ids: selectedIds }),
+    });
+    if (!r.ok) {
+      const err = await r.json();
+      throw new Error(err.detail || "Documentation generation failed");
+    }
+    const doc = await r.json();
+    currentDocumentation = doc;
+    renderEngineBanner(doc.engine_used, doc.llm_error);
+    renderStories(doc.user_stories);
+    renderDocumentationReview(doc);
+    if (doc.llm_error) {
+      toast(`Documentation fallback (${doc.engine_used || "Local Heuristic Engine"}): ${doc.llm_error}`, "error");
+    } else {
+      toast(`Documentation generated (${doc.engine_used || "Local Heuristic Engine"})`, "success");
+    }
+  } catch (e) {
+    toast("Documentation error: " + e.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Generate Documentation";
+    }
+    if (topBtn) {
+      topBtn.disabled = false;
+      topBtn.textContent = "Generate All";
+    }
+  }
+}
+
+function switchDocTab(tabName) {
+  currentDocTab = tabName;
+  document.querySelectorAll("#doc-review-tabs .doc-tab").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+  ["stories", "risks", "actions"].forEach(t => {
+    const panel = document.getElementById(`doc-tab-${t}`);
+    if (panel) panel.classList.toggle("active", t === tabName);
+  });
+}
+
+function _reviewBadgeHtml(status) {
+  const st = (status || "draft").toLowerCase();
+  if (st === "approved") return `<span class="badge badge-green">APPROVED</span>`;
+  if (st === "rejected") return `<span class="badge badge-red">REJECTED</span>`;
+  return `<span class="badge badge-amber">DRAFT</span>`;
+}
+
+function _reviewButtonsHtml(itemType, itemId, status) {
+  const st = (status || "draft").toLowerCase();
+  return `
+    <div class="review-actions">
+      <button type="button" class="btn btn-outline btn-sm" data-doc-action="edit" data-item-type="${escHtml(itemType)}" data-item-id="${escHtml(itemId)}">Edit</button>
+      <button type="button" class="btn btn-outline btn-sm" style="${st === "approved" ? "border-color:var(--success);color:var(--success)" : ""}" data-doc-action="approve" data-item-type="${escHtml(itemType)}" data-item-id="${escHtml(itemId)}">Approve</button>
+      <button type="button" class="btn btn-danger btn-sm" data-doc-action="reject" data-item-type="${escHtml(itemType)}" data-item-id="${escHtml(itemId)}">Reject</button>
+    </div>`;
+}
+
+function _documentationRiskScore(risk) {
+  const scoreFor = value => {
+    const label = String(value || "").replace(/^Suggested:\s*/i, "").trim().toLowerCase();
+    return ({ low: 1, medium: 2, high: 3 })[label] || null;
+  };
+  const likelihood = Number.isInteger(risk.likelihood_score) ? risk.likelihood_score : scoreFor(risk.probability);
+  const impact = Number.isInteger(risk.impact_score) ? risk.impact_score : scoreFor(risk.impact);
+  if (!likelihood || !impact) return "Not specified";
+  const score = Number.isInteger(risk.risk_score) ? risk.risk_score : likelihood * impact;
+  const band = risk.risk_band || (score <= 2 ? "Low" : score <= 4 ? "Medium" : score <= 8 ? "High" : "Critical");
+  return `${likelihood} × ${impact} = ${score}/9 (${band})`;
+}
+
+function _supportingFooterHtml(item) {
+  const src = escHtml(item.source_reference || "Not specified");
+  const sent = escHtml(item.supporting_sentence || "Not specified");
+  return `
+    <div class="supporting-quote">
+      <div style="margin-bottom:3px"><strong>Source File:</strong> <span class="source-tag">${src}</span></div>
+      <div><strong>Supporting Sentence:</strong> &ldquo;${sent}&rdquo;</div>
+    </div>`;
+}
+
+function renderDocumentationReview(doc) {
+  const stories = doc?.user_stories || [];
+  const risks = doc?.risk_register || [];
+  const actions = doc?.action_items || [];
+
+  setText("cnt-doc-stories", stories.length);
+  setText("cnt-doc-risks", risks.length);
+  setText("cnt-doc-actions", actions.length);
+
+  const msgEl = document.getElementById("doc-generation-message");
+  if (msgEl) {
+    if (doc?.message) {
+      msgEl.style.display = "block";
+      msgEl.textContent = doc.message;
+    } else {
+      msgEl.style.display = "none";
+      msgEl.textContent = "";
+    }
+  }
+
+  const storiesPanel = document.getElementById("doc-tab-stories");
+  if (storiesPanel) {
+    if (!stories.length) {
+      storiesPanel.innerHTML = `<div class="empty"><p>${escHtml(doc?.message || "No user stories generated yet.")}</p></div>`;
+    } else {
+      storiesPanel.innerHTML = `
+        <div class="tbl-wrap doc-story-table-wrap">
+          <table class="tbl doc-story-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Feature / Module</th>
+                <th>Role</th>
+                <th>User Story</th>
+                <th>Acceptance Criteria</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Evidence</th>
+                <th>Review</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${stories.map(s => {
+                const key = `user_stories:${s.id}`;
+                const st = (s.review_status || "draft").toLowerCase();
+                const isEditing = editingDocKey === key;
+                const criteria = (s.acceptance_criteria || []).length
+                  ? `<ul class="doc-story-criteria">${s.acceptance_criteria.map(criterion => `<li>${escHtml(criterion)}</li>`).join("")}</ul>`
+                  : `<span class="doc-story-muted">Not specified</span>`;
+                return `
+                  <tr class="doc-story-row ${escHtml(st)}">
+                    <td class="doc-story-id">${escHtml(s.id)}</td>
+                    <td>
+                      <strong>${escHtml(s.epic_tag || s.title)}</strong>
+                      <div class="doc-story-muted">${escHtml(s.title)}</div>
+                    </td>
+                    <td>${escHtml(s.as_a || "Not specified")}</td>
+                    <td class="doc-story-text">
+                      <strong>As a</strong> ${escHtml(s.as_a || "User")},
+                      <strong>I want</strong> ${escHtml(s.i_want_to)},
+                      <strong>so that</strong> ${escHtml(s.so_that)}.
+                    </td>
+                    <td>${criteria}</td>
+                    <td><span class="badge badge-blue">${escHtml(s.priority || "Not specified")}</span></td>
+                    <td>
+                      <span class="badge badge-gray">${escHtml(s.status || "Draft")}</span>
+                      <div style="margin-top:5px">${_reviewBadgeHtml(st)}</div>
+                    </td>
+                    <td>
+                      <details class="doc-story-evidence">
+                        <summary>Evidence</summary>
+                        ${_supportingFooterHtml(s)}
+                      </details>
+                    </td>
+                    <td>${_reviewButtonsHtml("user_stories", s.id, st)}</td>
+                  </tr>
+                  ${isEditing ? `
+                    <tr class="doc-story-edit-row">
+                      <td colspan="9">
+                        <form class="review-edit-form" data-doc-form="user_stories" data-item-id="${escHtml(s.id)}">
+                          <label>Title <input name="title" value="${escHtml(s.title)}"></label>
+                          <label>As a (Role) <input name="as_a" value="${escHtml(s.as_a)}"></label>
+                          <label>I want (Feature) <input name="i_want_to" value="${escHtml(s.i_want_to)}"></label>
+                          <label>So that (Benefit) <input name="so_that" value="${escHtml(s.so_that)}"></label>
+                          <label>Priority <input name="priority" value="${escHtml(s.priority || "Not specified")}"></label>
+                          <label>Status <input name="status" value="${escHtml(s.status || "Draft")}"></label>
+                          <div style="display:flex;gap:8px">
+                            <button type="submit" class="btn btn-primary btn-sm">Save Edits</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-doc-action="cancel-edit">Cancel</button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>` : ""}
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>`;
+    }
+  }
+
+  const risksPanel = document.getElementById("doc-tab-risks");
+  if (risksPanel) {
+    if (!risks.length) {
+      risksPanel.innerHTML = `<div class="empty"><p>No risk register items extracted yet.</p></div>`;
+    } else {
+      risksPanel.innerHTML = risks.map(r => {
+        const key = `risk_register:${r.id}`;
+        const st = (r.review_status || "draft").toLowerCase();
+        const isEditing = editingDocKey === key;
+        return `
+          <div class="review-card ${escHtml(st)}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <span style="font-family:monospace;font-size:11px;font-weight:700;color:var(--primary-lt)">${escHtml(r.id)}</span>
+                <strong style="font-size:13.5px;color:var(--text)">${escHtml(r.risk_title)}</strong>
+                ${_reviewBadgeHtml(st)}
+                <span class="badge badge-blue">Score &amp; Severity: ${escHtml(_documentationRiskScore(r))}</span>
+              </div>
+              ${_reviewButtonsHtml("risk_register", r.id, st)}
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);display:grid;gap:4px">
+              <div><strong>Category:</strong> ${escHtml(r.category || "Not specified")}</div>
+              <div><strong>Cause:</strong> ${escHtml(r.cause || "Not specified")}</div>
+              <div><strong>Impact:</strong> ${escHtml(r.impact || "Not specified")} &bull; <strong>Probability:</strong> ${escHtml(r.probability || "Not specified")} &bull; <strong>Status:</strong> ${escHtml(r.status || "identified")} &bull; <strong>Owner:</strong> ${escHtml(r.owner || "Not specified")}</div>
+              <div><strong>Mitigation:</strong> ${escHtml(r.mitigation_strategy || "Not specified")}</div>
+            </div>
+            ${_supportingFooterHtml(r)}
+            ${isEditing ? `
+              <form class="review-edit-form" data-doc-form="risk_register" data-item-id="${escHtml(r.id)}">
+                <label>Risk Title <input name="risk_title" value="${escHtml(r.risk_title)}"></label>
+                <label>Cause <input name="cause" value="${escHtml(r.cause || "Not specified")}"></label>
+                <label>Owner <input name="owner" value="${escHtml(r.owner || "Not specified")}"></label>
+                <label>Probability <input name="probability" value="${escHtml(r.probability || "Not specified")}"></label>
+                <label>Impact <input name="impact" value="${escHtml(r.impact || "Not specified")}"></label>
+                <label>Status <input name="status" value="${escHtml(r.status || "identified")}"></label>
+                <label>Mitigation <input name="mitigation_strategy" value="${escHtml(r.mitigation_strategy || "")}"></label>
+                <div style="display:flex;gap:8px">
+                  <button type="submit" class="btn btn-primary btn-sm">Save Edits</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-doc-action="cancel-edit">Cancel</button>
+                </div>
+              </form>` : ""}
+          </div>`;
+      }).join("");
+    }
+  }
+
+  const actionsPanel = document.getElementById("doc-tab-actions");
+  if (actionsPanel) {
+    if (!actions.length) {
+      actionsPanel.innerHTML = `<div class="empty"><p>No action items extracted yet.</p></div>`;
+    } else {
+      actionsPanel.innerHTML = actions.map(a => {
+        const key = `action_items:${a.id}`;
+        const st = (a.review_status || "draft").toLowerCase();
+        const isEditing = editingDocKey === key;
+        return `
+          <div class="review-card ${escHtml(st)}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <span style="font-family:monospace;font-size:11px;font-weight:700;color:var(--primary-lt)">${escHtml(a.id)}</span>
+                <strong style="font-size:13px;color:var(--text)">${escHtml(a.task_description)}</strong>
+                ${_reviewBadgeHtml(st)}
+              </div>
+              <div class="review-actions">
+                ${(a.status || "").toLowerCase() !== "completed" ? `<button type="button" class="btn btn-outline btn-sm" data-doc-action="complete" data-item-type="action_items" data-item-id="${escHtml(a.id)}">Mark Complete</button>` : `<span class="badge badge-green">Completed</span>`}
+                ${_reviewButtonsHtml("action_items", a.id, st)}
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted)">
+              <strong>Owner:</strong> ${escHtml(a.assignee || "Not specified")} &bull;
+              <strong>Deadline:</strong> ${escHtml(a.due_date || "Not specified")} &bull;
+              <strong>Priority:</strong> ${escHtml(a.priority || "Not specified")} &bull;
+              <strong>Status:</strong> ${escHtml(a.status || "Pending")} &bull;
+              <strong>Origin:</strong> ${escHtml(a.origin || "Not specified")} &bull;
+              <strong>Related Issue:</strong> ${escHtml(a.related_risk_or_blocker || "None")}
+            </div>
+            ${_supportingFooterHtml(a)}
+            ${isEditing ? `
+              <form class="review-edit-form" data-doc-form="action_items" data-item-id="${escHtml(a.id)}">
+                <label>Action <input name="task_description" value="${escHtml(a.task_description)}"></label>
+                <label>Owner <input name="assignee" value="${escHtml(a.assignee || "Not specified")}"></label>
+                <label>Deadline <input name="due_date" value="${escHtml(a.due_date || "Not specified")}"></label>
+                <label>Priority <input name="priority" value="${escHtml(a.priority || "Not specified")}"></label>
+                <label>Origin <input name="origin" value="${escHtml(a.origin || "Not specified")}"></label>
+                <label>Status <input name="status" value="${escHtml(a.status || "Pending")}"></label>
+                <div style="display:flex;gap:8px">
+                  <button type="submit" class="btn btn-primary btn-sm">Save Edits</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-doc-action="cancel-edit">Cancel</button>
+                </div>
+              </form>` : ""}
+          </div>`;
+      }).join("");
+    }
+  }
+
+}
+
+async function patchDocItem(itemType, itemId, updates) {
+  try {
+    const r = await fetch(`/api/agents/documentation/${encodeURIComponent(itemType)}/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    if (!r.ok) {
+      const err = await r.json();
+      throw new Error(err.detail || "Failed to update item");
+    }
+    const updated = await r.json();
+    currentDocumentation = updated;
+    editingDocKey = null;
+    renderDocumentationReview(updated);
+    renderStories(updated.user_stories);
+    toast("Saved documentation update to disk", "success");
+  } catch (e) {
+    toast("Save failed: " + e.message, "error");
+  }
 }
 
 // ═══════════════════════════════════════════════════
@@ -1093,11 +1568,42 @@ function appendChatBubble(role, html) {
   return row;
 }
 
-async function sendChat() {
+function renderWorkflowPanel(trace) {
+  const listEl = document.getElementById("workflow-steps-list");
+  const subEl = document.getElementById("workflow-subtitle");
+  if (!listEl) return;
+
+  if (!trace || !trace.steps || !trace.steps.length) {
+    if (subEl) subEl.textContent = "Ask a question to trace the 6-step grounded RAG pipeline.";
+    listEl.querySelectorAll(".workflow-step").forEach(el => {
+      el.classList.remove("active", "warn");
+    });
+    return;
+  }
+
+  if (subEl) {
+    const intentLabel = trace.intent ? `Intent: ${trace.intent}` : "General query";
+    subEl.textContent = `${intentLabel} • Session ${trace.session_id || ""}`;
+  }
+
+  listEl.innerHTML = trace.steps.map((st, idx) => {
+    const cls = st.completed ? "active" : "warn";
+    return `
+      <div class="workflow-step ${cls}" data-step="${escHtml(st.id)}">
+        <div class="workflow-num">${idx + 1}</div>
+        <div style="min-width:0">
+          <div style="font-weight:600;font-size:12px;color:var(--text)">${escHtml(st.label)}</div>
+          <div style="font-size:11px;color:var(--text-muted);word-break:break-word">${escHtml(st.detail || "")}</div>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+async function sendChat(overrideQuery = null) {
   const input = document.getElementById("chat-input");
-  const q = input?.value?.trim();
+  const q = (overrideQuery !== null ? overrideQuery : input?.value)?.trim();
   if (!q) return;
-  input.value = "";
+  if (input && overrideQuery === null) input.value = "";
 
   // Append user message
   appendChatBubble("user", escHtml(q));
@@ -1107,36 +1613,66 @@ async function sendChat() {
   if (typingEl) typingEl.style.display = "flex";
 
   try {
-    const r = await fetch("/api/chat/query", {
+    const r = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: q, top_k: 5, conversation_history: chatHistory }),
+      body: JSON.stringify({
+        query: q,
+        top_k: 5,
+        session_id: chatSessionId,
+        conversation_history: chatHistory,
+      }),
     });
     if (!r.ok) {
       const err = await r.json();
       throw new Error(err.detail || "Chat request failed");
     }
     const data = await r.json();
+    if (data.session_id) chatSessionId = data.session_id;
     if (typingEl) typingEl.style.display = "none";
 
-    let html = `<div>${escHtml(data.answer || "No response received.")}</div>`;
+    const isGrounded = data.grounded !== false;
+    const groundedBadge = isGrounded
+      ? `<span class="badge badge-green">Grounded</span>`
+      : `<span class="badge badge-amber">Not found in documents</span>`;
 
-    // Render citations if available
-    if (data.citations && data.citations.length) {
+    const confPct = Math.round(((data.confidence ?? data.confidence_score) || 0) * 100);
+    let html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+        ${groundedBadge}
+        <span style="font-size:10.5px;color:var(--text-dim)">Confidence: ${confPct}% &bull; Intent: ${escHtml(data.intent || "general")}</span>
+      </div>
+      <div style="white-space:pre-wrap">${escHtml(data.answer || "No response received.")}</div>`;
+
+    // Render expandable source cards
+    const srcItems = (data.sources && data.sources.length)
+      ? data.sources
+      : (data.citations || []).map(c => ({
+          file: c.document_name,
+          snippet: c.excerpt,
+          score: c.score,
+          reference: c.reference || `Chunk #${c.chunk_index ?? 0}`,
+        }));
+
+    if (srcItems.length) {
       html += `
-        <div class="msg-meta">
-          <strong>Verified Citations:</strong><br>
-          ${data.citations.map(c => `• <span class="source-tag">${escHtml(c.document_name)}</span> (Chunk #${c.chunk_index}, Relevance: ${(c.score * 100).toFixed(0)}%)`).join("<br>")}
+        <div class="citation-list">
+          <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-dim)">Sources (${srcItems.length})</div>
+          ${srcItems.map(s => `
+            <details class="citation-card">
+              <summary>
+                <span><span class="source-tag">${escHtml(s.file)}</span> <span style="color:var(--text-dim)">${escHtml(s.reference || "")}</span></span>
+                <span class="badge badge-blue">${((s.score || 0) * 100).toFixed(0)}%</span>
+              </summary>
+              <div class="citation-snippet">${escHtml(s.snippet || "")}</div>
+            </details>`).join("")}
         </div>`;
     }
 
-    if (data.confidence_score !== undefined || data.engine_used) {
-      html += `
-        <div style="font-size:10.5px;color:var(--text-dim);margin-top:5px">
-          Engine: <strong>${escHtml(data.engine_used || "Local Heuristic Engine")}</strong>
-          ${data.confidence_score !== undefined ? ` &bull; Grounding Confidence: ${(data.confidence_score * 100).toFixed(0)}%` : ""}
-        </div>`;
-    }
+    html += `
+      <div style="font-size:10.5px;color:var(--text-dim);margin-top:7px">
+        Engine: <strong>${escHtml(data.engine_used || "Local Heuristic Engine")}</strong>
+      </div>`;
 
     if (data.llm_error) {
       html += `
@@ -1148,6 +1684,7 @@ async function sendChat() {
 
     appendChatBubble("bot", html);
     chatHistory.push({ role: "assistant", content: data.answer || "" });
+    renderWorkflowPanel(data.trace);
 
     // Render suggested follow-ups
     const followWrap = document.getElementById("chat-followups");
@@ -1158,10 +1695,7 @@ async function sendChat() {
           const pill = document.createElement("button");
           pill.className = "followup-pill";
           pill.textContent = fu;
-          pill.onclick = () => {
-            document.getElementById("chat-input").value = fu;
-            sendChat();
-          };
+          pill.onclick = () => sendChat(fu);
           followWrap.appendChild(pill);
         });
       }
@@ -1176,10 +1710,19 @@ async function sendChat() {
 // ═══════════════════════════════════════════════════
 //  EXPORT REPORTS
 // ═══════════════════════════════════════════════════
+function isApprovedOnlyChecked() {
+  const docPage = document.getElementById("page-documentation");
+  if (docPage && docPage.classList.contains("active")) {
+    return Boolean(document.getElementById("doc-approved-only")?.checked);
+  }
+  return Boolean(document.getElementById("export-approved-only")?.checked || document.getElementById("doc-approved-only")?.checked);
+}
+
 async function exportMarkdown() {
   try {
-    const r = await fetch("/api/export/markdown");
-    if (!r.ok) { toast("Execute analysis before exporting reports.", "error"); return; }
+    const approvedOnly = isApprovedOnlyChecked();
+    const r = await fetch(`/api/export/markdown?approved_only=${approvedOnly}`);
+    if (!r.ok) { toast("Execute analysis or generate documentation before exporting reports.", "error"); return; }
     const blob = await r.blob();
     downloadBlob(blob, "Project_Intelligence_Report.md");
     toast("Markdown report downloaded", "success");
@@ -1190,13 +1733,48 @@ async function exportMarkdown() {
 
 async function exportJSON() {
   try {
-    const r = await fetch("/api/export/json");
-    if (!r.ok) { toast("Execute analysis before exporting data.", "error"); return; }
+    const approvedOnly = isApprovedOnlyChecked();
+    const r = await fetch(`/api/export/json?approved_only=${approvedOnly}`);
+    if (!r.ok) { toast("Execute analysis or generate documentation before exporting data.", "error"); return; }
     const blob = await r.blob();
     downloadBlob(blob, "Project_Intelligence_Data.json");
     toast("JSON report downloaded", "success");
   } catch (e) {
     toast("Export failed: " + e.message, "error");
+  }
+}
+
+async function exportCSV() {
+  try {
+    const approvedOnly = isApprovedOnlyChecked();
+    const r = await fetch(`/api/export/csv?approved_only=${approvedOnly}`);
+    if (!r.ok) { toast("Execute analysis or generate documentation before exporting CSV.", "error"); return; }
+    const blob = await r.blob();
+    downloadBlob(blob, "Project_Documentation_Export.csv");
+    toast("CSV export downloaded", "success");
+  } catch (e) {
+    toast("Export failed: " + e.message, "error");
+  }
+}
+
+async function exportDocumentationArtifact(artifact, format) {
+  try {
+    const params = new URLSearchParams({ approved_only: String(isApprovedOnlyChecked()) });
+    if (artifact) params.set("artifact", artifact);
+    const r = await fetch(`/api/export/${format}?${params.toString()}`);
+    if (!r.ok) {
+      const err = await r.json();
+      throw new Error(err.detail || "Documentation export failed");
+    }
+    const blob = await r.blob();
+    const extension = format === "excel" ? "xlsx" : "csv";
+    const filename = artifact
+      ? `${artifact}.${extension}`
+      : "project_documentation_workbook.xlsx";
+    downloadBlob(blob, filename);
+    toast(`${artifact ? artifact.replaceAll("_", " ") : "Full workbook"} exported`, "success");
+  } catch (e) {
+    toast("Documentation export failed: " + e.message, "error");
   }
 }
 
@@ -1266,7 +1844,7 @@ function initButtons() {
   safeOn("btn-load-samples",      "click", loadSamples);
   safeOn("btn-load-samples-page", "click", loadSamples);
   safeOn("btn-clear-all-docs",    "click", clearAllDocs);
-  safeOn("btn-run-pipeline",      "click", runPipeline);
+  safeOn("btn-run-pipeline",      "click", () => runPipeline());
   safeOn("btn-open-settings",     "click", openSettings);
 
   // Dashboard refresh
@@ -1278,7 +1856,7 @@ function initButtons() {
   safeOn("btn-save-keys",       "click", saveKeys);
 
   // Agents page
-  safeOn("btn-agents-run",      "click", runPipeline);
+  safeOn("btn-agents-run",      "click", () => runPipeline());
 
   // RAG Search
   safeOn("btn-rag-search",      "click", ragSearch);
@@ -1286,9 +1864,14 @@ function initButtons() {
   if (ragInput) ragInput.addEventListener("keydown", e => { if (e.key === "Enter") ragSearch(); });
 
   // Grounded Chat
-  safeOn("btn-send-chat",       "click", sendChat);
+  safeOn("btn-send-chat",       "click", () => sendChat());
+  document.querySelectorAll(".starter-btn").forEach(btn => {
+    btn.addEventListener("click", () => sendChat(btn.dataset.q || btn.textContent));
+  });
   safeOn("btn-clear-chat",      "click", () => {
     chatHistory = [];
+    chatSessionId = null;
+    renderWorkflowPanel(null);
     const msgs = document.getElementById("chat-messages");
     if (msgs) {
       msgs.innerHTML = `
@@ -1304,8 +1887,74 @@ function initButtons() {
   if (chatInput) chatInput.addEventListener("keydown", e => { if (e.key === "Enter") sendChat(); });
 
   // Export buttons
-  safeOn("btn-export-md",   "click", exportMarkdown);
-  safeOn("btn-export-json", "click", exportJSON);
+  safeOn("btn-export-md",       "click", exportMarkdown);
+  safeOn("btn-export-json",     "click", exportJSON);
+  safeOn("btn-export-csv",      "click", exportCSV);
+  safeOn("btn-doc-export-md",   "click", exportMarkdown);
+  safeOn("btn-doc-export-json", "click", exportJSON);
+  safeOn("btn-doc-export-csv",  "click", exportCSV);
+
+  // Sync approved-only toggles
+  const docAppCb = document.getElementById("doc-approved-only");
+  const expAppCb = document.getElementById("export-approved-only");
+  if (docAppCb && expAppCb) {
+    docAppCb.addEventListener("change", () => { expAppCb.checked = docAppCb.checked; });
+    expAppCb.addEventListener("change", () => { docAppCb.checked = expAppCb.checked; });
+  }
+
+  // Documentation Generation & Review screen
+  safeOn("btn-generate-docs", "click", generateDocumentation);
+  safeOn("btn-generate-docs-top", "click", generateDocumentation);
+  safeOn("btn-doc-export-workbook", "click", () => exportDocumentationArtifact(null, "excel"));
+  safeOn("btn-select-all-docs", "click", () => {
+    const cbs = Array.from(document.querySelectorAll(".doc-src-cb"));
+    const allChecked = cbs.length > 0 && cbs.every(c => c.checked);
+    cbs.forEach(c => { c.checked = !allChecked; });
+  });
+  document.querySelectorAll("#doc-review-tabs .doc-tab").forEach(btn => {
+    btn.addEventListener("click", () => switchDocTab(btn.dataset.tab));
+  });
+
+  const docPage = document.getElementById("page-documentation");
+  if (docPage) {
+    docPage.addEventListener("click", e => {
+      const exportButton = e.target.closest("[data-artifact-export]");
+      if (exportButton) {
+        exportDocumentationArtifact(exportButton.dataset.artifactExport, exportButton.dataset.exportFormat);
+        return;
+      }
+      const btn = e.target.closest("[data-doc-action]");
+      if (!btn) return;
+      const action = btn.dataset.docAction;
+      const itemType = btn.dataset.itemType;
+      const itemId = btn.dataset.itemId;
+      if (action === "edit") {
+        editingDocKey = `${itemType}:${itemId}`;
+        renderDocumentationReview(currentDocumentation);
+      } else if (action === "cancel-edit") {
+        editingDocKey = null;
+        renderDocumentationReview(currentDocumentation);
+      } else if (action === "approve") {
+        patchDocItem(itemType, itemId, { review_status: "approved" });
+      } else if (action === "reject") {
+        patchDocItem(itemType, itemId, { review_status: "rejected" });
+      } else if (action === "complete") {
+        patchDocItem(itemType, itemId, { status: "Completed", review_status: "approved" });
+      }
+    });
+    docPage.addEventListener("submit", e => {
+      const form = e.target.closest("form[data-doc-form]");
+      if (!form) return;
+      e.preventDefault();
+      const itemType = form.dataset.docForm;
+      const itemId = form.dataset.itemId;
+      const updates = {};
+      Array.from(form.elements).forEach(el => {
+        if (el.name) updates[el.name] = el.value;
+      });
+      patchDocItem(itemType, itemId, updates);
+    });
+  }
 
   // Close modal on outside click
   const modal = document.getElementById("settings-modal");

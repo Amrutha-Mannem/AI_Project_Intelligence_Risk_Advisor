@@ -172,16 +172,39 @@ classDiagram
 
 ## 5. Milestone 1 Verification Checklist
 
-- [x] Multi-format Ingestion Module supporting PDF, DOCX, CSV, TXT, MD.
+- [x] Study RAG architecture, multi-agent design patterns, and project-management fundamentals.
+- [x] Design the system architecture, agent roles, RAG pipeline, and document models.
+- [x] Multi-format ingestion supporting PDF, DOCX, CSV, and plain text (plus Markdown).
 - [x] Recursive Document Chunker with configurable overlap and metadata tags.
 - [x] Sub-word character/word n-gram Embedder with local/SentenceTransformers support.
 - [x] Persistent Vector Store with normalized cosine similarity search and index saving.
 - [x] Hybrid Retriever with dense + lexical keyword boosting.
-- [x] Scope & Deliverable Extraction Agent.
-- [x] Risk Detection & Schedule Forecasting Agent.
-- [x] Blocker & Action Item Identification Agent.
-- [x] Documentation Generation Agent (Agile User Stories & Gap Detection).
-- [x] 100-Point Holistic Project Health Scoring Algorithm.
-- [x] RAG-Grounded Conversational Assistant with citations.
-- [x] Interactive Single-Page Dashboard with Charts, Dropzone, and Real-time Controls.
-- [x] 18 Automated Unit and Integration Tests passing with 100% success rate.
+- [x] Parser and RAG foundation covered by automated unit and integration tests.
+
+Agent, health, conversational, and dashboard milestones are tracked separately in [`docs/milestone4_completion.md`](docs/milestone4_completion.md); this checklist is limited to Milestone 1 deliverables.
+
+---
+
+## 6. Milestone 3 — Conversational Project Intelligence Assistant Architecture
+
+Milestone 3 upgrades the conversational assistant (`app/assistant/chat.py`, backward-compatible re-export in `app/assistant/project_assistant.py`) into a strict **Retrieve → Augment → Generate** architecture with groundedness guardrails, agent-context routing, session workflow tracing, and qualitative project health explanations.
+
+```mermaid
+flowchart TD
+    Q["User Question\n(POST /api/chat or /api/chat/query)"] --> R["1. retrieve(question)\nHybridRetriever + Similarity Threshold (0.28)"]
+    R --> INT{"Intent Detected?\n(blockers, risks, actions,\nscope, deadlines, health)"}
+    INT -- Yes & Threshold Passed --> AG["Fetch Matching Agent Context\n(Blocker / Risk / Scope / HealthScorer)"]
+    R --> CHK{"Passed Threshold\n& Content Overlap?"}
+    CHK -- No --> REFUSE["Groundedness Guardrail\ngrounded=false, confidence=0.0\n(No LLM Call, No Guessing)"]
+    CHK -- Yes --> AUG["2. augment(question, chunks, agent_context)\nAnti-Hallucination Prompt + Provenance"]
+    AG --> AUG
+    AUG --> GEN["3. generate(prompt)\nGemini / OpenAI or Local Grounded Synthesizer"]
+    GEN --> RESP["ChatResponse + sources[] + grounded + trace\nSaved to Session History (/api/chat/workflow-trace)"]
+```
+
+### Key Milestone 3 Additions
+1. **Explicit RAG Pipeline (`app/assistant/chat.py`):** Separate `retrieve()`, `augment()`, and `generate()` functions with stopword-filtered lexical boosting in `app/rag/retriever.py` (`MIN_SIMILARITY_THRESHOLD = 0.28`).
+2. **Groundedness Guardrails:** Refuses out-of-scope queries (`grounded=false`) before invoking the LLM or local synthesizer; every grounded response attaches `sources[]` (`file`, `snippet`, `score`, `reference`).
+3. **Agent Context Routing:** Routes intent questions (`blockers`, `risks`, `action_items`, `scope`, `deadlines`, `health`) into the specialized agents and `HealthScorer`.
+4. **Qualitative Health Dimensions (`app/analytics/health_scorer.py`):** Maps overall scores to `Healthy`, `Needs attention`, and `Several issues` tiers, with dimension-level labels (`Scope Clarity`, `Timeline Risk` with dependency cascades, and `Blocker Volume` count + artifact age).
+5. **Session & Workflow Trace API (`app/api/routes_chat.py`):** Supports `POST /api/chat`, `POST /api/chat/query`, and `GET /api/chat/workflow-trace?session_id=...`.

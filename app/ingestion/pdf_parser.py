@@ -1,6 +1,11 @@
 import io
+import re
 from pathlib import Path
 from typing import Tuple, List, Dict, Any
+
+
+def _clean_pdf_text(text: str) -> str:
+    return re.sub(r"\(cid:\d+\)\s*", "", text or "")
 
 
 def parse_pdf(file_path: Path) -> Tuple[str, Dict[str, Any]]:
@@ -41,5 +46,5 @@ def parse_pdf(file_path: Path) -> Tuple[str, Dict[str, Any]]:
                 if text.strip():
                     extracted_text_pages.append(f"--- Page {idx} ---\n{text.strip()}")
 
-    full_text = "\n\n".join(extracted_text_pages)
+    full_text = _clean_pdf_text("\n\n".join(extracted_text_pages))
     return full_text, metadata

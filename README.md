@@ -26,16 +26,63 @@ An intelligent, multi-agent platform where software engineering teams and studen
 
 4. **100-Point Holistic Project Health Scorer:**
    - Objective quantitative algorithm scoring across 5 weighted dimensions: Planning (20%), Timeline (25%), Risk Exposure (25%), Documentation (15%), and Blocker Resolution (15%).
-   - Generates Grade ratings (A, B, C, D) and interactive 5-axis Radar Chart data.
+   - Generates Grade ratings (A, B, C, D), qualitative overall tiers (`Healthy`, `Needs attention`, `Several issues`), and dimension-by-dimension breakdowns (`Scope Clarity`, `Timeline Risk` with dependency cascades, and `Blocker Volume` count + age).
 
-5. **Grounded Conversational Project Assistant:**
-   - Natural language Q&A interface strictly grounded in uploaded project artifacts.
-   - Returns interactive source document citations with exact excerpts and similarity scores.
+5. **Milestone 3 Documentation Generation, Review & Export:**
+   - `DocumentationGeneratorAgent` executes `Documents -> Understand -> Identify -> Classify -> Generate -> Review & Validate` strictly from uploaded documents (with `Not specified` / `Suggested` labeling, multi-role user stories, `cause`/`owner` on risks, linked `action_items`, and `pending_decisions`).
+   - Generated user stories are presented in a review table with feature/module, role, canonical story, acceptance criteria, priority, status, source evidence, and review actions.
+   - Interactive **Documentation** review page with source selection and 3 review tabs (`User Stories`, `Risk Register`, `Action Items`), inline review actions persisted to `data/documentation_store.json`, plus **Markdown**, **JSON**, **CSV**, and **Excel** exports with an **Approved items only** filter. Blockers remain on the separate **Blockers** page; pending decisions remain in generated/exported data but are not shown as a Documentation review tab.
 
-6. **Interactive Web Dashboard:**
-   - Responsive Single-Page Application (SPA) built with Tailwind CSS, Chart.js, Lucide icons, and glassmorphism design.
+6. **Grounded Conversational Project Assistant (Milestone 3):**
+   - Explicit **Retrieve → Augment → Generate** RAG pipeline (`app/assistant/chat.py`) with minimum similarity & content-overlap guardrails (`grounded: true/false`).
+   - Intent routing into Scope, Risk, Blocker, Action Item, and Health agents so answers cite real owners, severities, and source files (including `"Are we on track?"` and `"What are our biggest risks?"`).
+   - Returns expandable source citations (`file`, `snippet`, `score`), session history (`session_id`), and a 6-step **"How this answer was made"** workflow trace (`GET /api/chat/workflow-trace`).
+
+7. **Project Insights Dashboard (Milestone 4):**
+   - Responsive Single-Page Application (SPA) with project health score, risk and blocker counts, action items, scope summary, delivery forecast, and qualitative health dimensions.
+   - New uploads are indexed alongside existing user documents; cached dashboard results are cleared so teams rerun analysis against the updated knowledge base.
+   - Includes clickable assistant starter questions, documentation review tabs, and sample project artifacts for the final demonstration.
    - One-click sample artifact loader for immediate demonstration.
-   - Export reports as Markdown and JSON.
+   - Export reports as Markdown, JSON, and CSV (full or approved-only).
+
+---
+
+## 💬 Milestone 3 – Conversational Project Intelligence Assistant
+
+### Problem & Solution
+Requirements, risks, blockers, and progress updates are scattered across proposals, SRS specifications, CSV backlogs, and sprint notes. The Conversational Project Intelligence Assistant gives teams a single natural-language entry point grounded strictly in uploaded project artifacts.
+
+### Complete 6-Step Workflow
+
+```mermaid
+flowchart LR
+    A["1. Uploaded Documents\n(PDF, DOCX, CSV, TXT, MD)"] --> B["2. Document Ingestion\n& Chunking"]
+    B --> C["3. RAG Knowledge Base\n(Dense + Lexical Index)"]
+    D["4. User Question\n(e.g. Current Blockers?)"] --> E["5. Relevant Information\nRetrieval + Agent Routing"]
+    C --> E
+    E --> F{"Similarity >= 0.28\n& Overlap?"}
+    F -- Yes --> G["6. Augment & Generate\nGrounded AI Response + Citations"]
+    F -- No --> H["6. Groundedness Guardrail:\nNot Found in Uploaded Documents"]
+```
+
+### Explicit RAG Chain (`app/assistant/chat.py`)
+1. **`retrieve(question)`**: Embeds the question, runs hybrid dense + stopword-filtered lexical search (`HybridRetriever`), enforces `MIN_SIMILARITY_THRESHOLD = 0.28` + content overlap, and routes intent queries (`blockers`, `risks`, `action_items`, `scope`, `deadlines`, `health`) to the matching agent.
+2. **`augment(question, chunks)`**: Combines top-K retrieved chunks (`[Source: <file> | <ref>]`) and structured agent findings with strict anti-hallucination system instructions.
+3. **`generate(prompt)`**: Never invokes the LLM or local engine without retrieved context above threshold; synthesizes grounded answers with citations, `grounded` flag, `confidence`, `session_id`, and `trace`.
+
+### Example Grounded Q&A
+
+**In-scope query:** `"What are the current blockers?"`
+- **Badge:** `Grounded`
+- **Answer:** Surfaces the active sprint blockers from `sprint_meeting_notes.txt` — external API HTTP 429 rate limits affecting vector batch embedding (`Owner: Alex`, `Severity: critical/high`) and waiting on OpenAPI/Swagger specs (`Owner: Priya`, `Severity: high`) — with expandable source cards pointing to `sprint_meeting_notes.txt`.
+
+**Out-of-scope query:** `"What is the recipe for chocolate cake?"`
+- **Badge:** `Not found in documents` (`grounded: false`, `confidence: 0.0`)
+- **Answer:** *"I could not find relevant information in the uploaded project documents to answer this question. The uploaded documents do not contain details on this topic."* (LLM/generator is skipped; zero guessing.)
+
+**Health explanation query:** `"Why is the project at risk?"`
+- **Badge:** `Grounded`
+- **Answer:** Explains the project's current condition tier (`Healthy` / `Needs attention` / `Several issues`) across **Scope Clarity** (`Clear` / `Needs attention`), **Timeline Risk** (`On Track` / `Watch` / `Delayed` with dependency cascades), **Blocker Volume** (count and artifact age), **Risk Exposure**, and **Documentation**.
 
 ---
 
@@ -67,14 +114,19 @@ Open this URL in your web browser to access the interactive dashboard!
 ### 3. Immediate 1-Click Demo Testing
 
 1. In the top navigation bar, click **"Load Samples"**.
-2. The system will automatically index 5 realistic project artifacts pre-packaged in `samples/`:
+2. The system indexes 5 realistic project artifacts pre-packaged in `samples/`:
    - `proposal_project.pdf` (Project Proposal)
    - `srs_specifications.docx` (Requirements Specification)
    - `sprint_meeting_notes.txt` (Sprint standup & blockers)
    - `tasks_backlog.csv` (10-task sprint backlog)
    - `progress_update.md` (Bi-weekly progress report)
-3. Click **"Run Multi-Agent Analysis"** to execute all 4 agents and view the health dashboard, risk heatmap matrix, user stories, and radar chart!
-4. Navigate to the **"Grounded Assistant"** tab to test conversational queries with citations.
+3. Click **"Run Analysis"** to execute the multi-agent pipeline and view the health score, scope, risks, blockers, actions, and delivery forecast.
+4. Open **Documentation** to review generated stories, blockers, action items, and pending decisions. Export a report or workbook.
+5. Open **Chat Assistant** and ask **"What are the current blockers?"**; verify the citations. Try an unrelated question to see the groundedness guardrail.
+
+Use the sample workflow on a clean/demo knowledge base. If unrelated projects are indexed, the **All Documents** option may combine them; use the focused source selection instead. Do not clear an existing knowledge base unless its contents are disposable.
+
+For the full Milestone 4 walk-through and verification results, see [`docs/milestone4_completion.md`](docs/milestone4_completion.md).
 
 ---
 
@@ -86,11 +138,13 @@ Run the full test suite with Pytest:
 python -m pytest tests/ -v
 ```
 
-All 18 unit and integration tests verify:
+The unit and integration suite verifies:
 - Parsing of PDF, DOCX, CSV, TXT, and MD files.
 - Chunking, vector indexing, similarity search, and hybrid retriever.
-- Scope, Risk, Blocker, Documentation agents, and Health scoring.
-- FastAPI REST endpoints.
+- Scope, Risk, Blocker, Documentation agents (including zero hardcoded FinRelief/APSRTC leaks, multi-document source attribution, class examples, duplicate merging, and review persistence), and Health scoring (quantitative + qualitative dimensions).
+- Milestone 3 Conversational Assistant (`retrieve` / `augment` / `generate`, `grounded=false` out-of-scope rejection, source citations, `"Are we on track?"` / `"What are our biggest risks?"` / blocker / health intent routing, and `/api/chat/workflow-trace`).
+- FastAPI REST endpoints, multi-file project uploads, and CSV/MD/JSON `approved_only` exports.
+- Incremental uploads retain earlier documents, refresh the RAG index, and invalidate cached analysis; the full analysis-to-dashboard-to-chat flow is exercised.
 
 ---
 
@@ -108,6 +162,12 @@ ai_project_intelligence_risk_advisor/
 │   ├── rag/                   # Chunker, Embedder, Vector Store, Hybrid Retriever
 │   ├── config.py              # Application settings and environment variables
 │   └── deps.py                # Singleton service dependencies
+├── docs/                      # Audit, Agile backlog, Defect tracker & Test plan
+│   ├── milestone3_audit.md
+│   ├── milestone4_completion.md
+│   ├── Agile_Template_v0.1.xlsx
+│   ├── Defect_Tracker_Template_v0.1.xlsx
+│   └── Unit_Test_Plan_v0.1.xlsx
 ├── samples/                   # Pre-generated realistic project artifacts
 │   ├── proposal_project.pdf
 │   ├── srs_specifications.docx
@@ -116,19 +176,27 @@ ai_project_intelligence_risk_advisor/
 │   ├── progress_update.md
 │   └── generate_samples.py
 ├── static/                    # Responsive SPA Web Dashboard
-│   ├── index.html             # UI with Tailwind, Chart.js, Lucide
-│   ├── app.js                 # Frontend application logic
-│   └── styles.css             # Glassmorphism styling
+│   ├── index.html
+│   ├── app.js
+│   └── styles.css
 ├── tests/                     # Automated unit and integration tests
 │   ├── test_ingestion.py
 │   ├── test_rag.py
 │   ├── test_agents.py
-│   └── test_api.py
+│   ├── test_api.py
+│   ├── test_milestone3_chat.py
+│   └── test_milestone3_complete.py
 ├── architecture_design.md     # Milestone 1 Architectural Study & Design Document
 ├── main.py                    # Server entrypoint
 ├── requirements.txt           # Dependencies
 └── README.md                  # Project documentation
 ```
+
+---
+
+## Milestones 1–4 Status
+
+The implementation and test evidence for each milestone, the project statement evaluation, known limitations, and a final demonstration script are documented in [`docs/milestone4_completion.md`](docs/milestone4_completion.md). Milestone 4 includes the project insights dashboard, incremental knowledge-base updates, end-to-end checks, and final technical report.
 
 ---
 
@@ -153,5 +221,5 @@ To enable advanced generative LLM reasoning, configure an API key either:
 - **Multi-Format Ingestion Module:** [`app/ingestion/`](app/ingestion/)
 - **Unified RAG Pipeline:** [`app/rag/`](app/rag/)
 - **Multi-Agent Pipeline & Scoring:** [`app/agents/`](app/agents/) and [`app/analytics/`](app/analytics/)
-- **Test Suite:** 18 passing tests in [`tests/`](tests/)
+- **Test Suite:** 43 passing unit and integration tests in [`tests/`](tests/)
 - **Dashboard:** [`static/index.html`](static/index.html)
