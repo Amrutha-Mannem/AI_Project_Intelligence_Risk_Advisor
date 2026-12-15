@@ -139,6 +139,72 @@ def test_incremental_upload_updates_knowledge_base_and_invalidates_analysis():
     client.delete(f"/api/ingest/documents/{second_id}")
 
 
+def test_reuploading_same_filename_replaces_old_artifact_without_losing_other_documents():
+    first = client.post(
+        "/api/ingest/upload",
+        files=[("files", ("meeting_note.txt", b"Old meeting note: Orion vendor API credentials are pending.", "text/plain"))],
+    )
+    assert first.status_code == 200
+
+    keeper = client.post(
+        "/api/ingest/upload",
+        files=[("files", ("project_scope.md", b"Orion scope: deliver an interactive release dashboard.", "text/markdown"))],
+    )
+    assert keeper.status_code == 200
+
+    replacement = client.post(
+        "/api/ingest/upload",
+        files=[("files", ("meeting_note.txt", b"New meeting note: Orion vendor API credentials have been approved.", "text/plain"))],
+    )
+    assert replacement.status_code == 200
+
+    meeting_results = [
+        chunk for chunk in routes_ingest.vector_store.chunks
+        if chunk.source_name == "meeting_note.txt"
+    ]
+    keeper_results = [
+        chunk for chunk in routes_ingest.vector_store.chunks
+        if chunk.source_name == "project_scope.md"
+    ]
+    assert meeting_results
+    assert keeper_results
+    assert all("approved" in chunk.content.lower() for chunk in meeting_results)
+    assert all("pending" not in chunk.content.lower() for chunk in meeting_results)
+
+    for doc_id in {chunk.document_id for chunk in meeting_results + keeper_results}:
+        client.delete(f"/api/ingest/documents/{doc_id}")
+
+
+def test_analysis_history_restores_and_history_detail_endpoint():
+    uploaded = client.post(
+        "/api/ingest/upload",
+        files=[("files", ("history_project.txt", b"Project history: build a secure billing dashboard. Vendor API credentials are pending.", "text/plain"))],
+    )
+    assert uploaded.status_code == 200
+    doc_id = uploaded.json()[0]["document_id"]
+
+    run = client.post("/api/agents/run", json={"document_ids": [doc_id]})
+    assert run.status_code == 200
+    history = client.get("/api/agents/history")
+    assert history.status_code == 200
+    assert history.json()
+
+    run_id = history.json()[-1]["id"]
+    detail = client.get(f"/api/agents/history/{run_id}")
+    assert detail.status_code == 200
+    assert detail.json()["scope_report"]["project_title"]
+    assert detail.json()["corpus"]["document_ids"] == [doc_id]
+
+    restarted = ProjectIntelligenceOrchestrator(
+        routes_ingest.vector_store,
+        routes_rag.retriever,
+        routes_export.llm_provider,
+    )
+    assert restarted.get_history_item(run_id) is not None
+
+    client.delete(f"/api/ingest/documents/{doc_id}")
+
+
 def test_loading_new_samples_invalidates_cached_analysis(tmp_path, monkeypatch):
     (tmp_path / "demo_update.txt").write_text(
         "Project Polaris has a new demo status update.", encoding="utf-8"

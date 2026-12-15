@@ -57,6 +57,20 @@ async def upload_documents(files: List[UploadFile] = File(...), project_id: Opti
             raw_text, metadata = DocumentParser.parse(saved_path)
             metadata.file_name = clean_name
 
+            # Re-uploading the same filename replaces only that artifact, preserving
+            # every other document already in the incremental knowledge base.
+            replaced_ids = set()
+            for existing_chunk in vector_store.chunks:
+                existing_name = re.sub(
+                    r"^doc_[a-f0-9]{8}_",
+                    "",
+                    existing_chunk.source_name,
+                )
+                if existing_name == clean_name:
+                    replaced_ids.add(existing_chunk.document_id)
+            for replaced_id in replaced_ids:
+                vector_store.delete_document(replaced_id)
+
             # Chunk document and assign clean source name
             chunks = chunker.chunk_document(raw_text, document_id=doc_id, metadata=metadata)
             for c in chunks:

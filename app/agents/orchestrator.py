@@ -38,11 +38,32 @@ class ProjectIntelligenceOrchestrator:
         # Store persisted documentation edits next to the active vector store directory
         # (so tests using tmp_path never touch the user's data/ folder).
         self.doc_store_path: Path = self.vector_store.index_dir.parent / "documentation_store.json"
+        self.history_store_path: Path = self.vector_store.index_dir.parent / "analysis_history.json"
 
         # Cached state & History
         self.last_analysis: Optional[Dict[str, Any]] = None
-        self.analysis_history: List[Dict[str, Any]] = []
+        self.analysis_history: List[Dict[str, Any]] = self._load_history_from_disk()
         self.persisted_documentation: Optional[Dict[str, Any]] = self._load_documentation_from_disk()
+
+    def _load_history_from_disk(self) -> List[Dict[str, Any]]:
+        if not self.history_store_path.exists():
+            return []
+        try:
+            data = json.loads(self.history_store_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except Exception as e:
+            print(f"[Orchestrator] Could not load analysis history: {e}")
+            return []
+
+    def _save_history_to_disk(self) -> None:
+        try:
+            self.history_store_path.parent.mkdir(parents=True, exist_ok=True)
+            self.history_store_path.write_text(
+                json.dumps(self.analysis_history, indent=2),
+                encoding="utf-8",
+            )
+        except Exception as e:
+            print(f"[Orchestrator] Could not save analysis history: {e}")
 
     def _load_documentation_from_disk(self) -> Optional[Dict[str, Any]]:
         if self.doc_store_path.exists():
@@ -118,6 +139,16 @@ class ProjectIntelligenceOrchestrator:
         self._save_documentation_to_disk(doc_dict)
 
         analysis_result = {
+            "corpus": {
+                "document_ids": document_ids or list(dict.fromkeys(
+                    c.document_id for c in self.scope_agent.get_active_pool(document_ids=document_ids)
+                )),
+                "source_names": list(dict.fromkeys(
+                    self.scope_agent.clean_doc_name(c.source_name)
+                    for c in self.scope_agent.get_active_pool(document_ids=document_ids)
+                )),
+                "analyzed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            },
             "scope_report": scope_report.model_dump(),
             "risks": [r.model_dump() for r in risks],
             "delivery_forecast": delivery_forecast.model_dump(),
@@ -156,6 +187,7 @@ class ProjectIntelligenceOrchestrator:
             "data": analysis_result,
         }
         self.analysis_history.append(history_entry)
+        self._save_history_to_disk()
 
         return analysis_result
 

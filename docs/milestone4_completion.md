@@ -23,9 +23,9 @@ Milestones 1–4 have implementation coverage in the repository. Milestone 4 pro
 | **M3.3** Provide grounded conversational project Q&A | Complete | [`app/assistant/chat.py`](../app/assistant/chat.py) implements retrieve/augment/generate, intent routing, citations, and a groundedness guardrail; API is in [`app/api/routes_chat.py`](../app/api/routes_chat.py). |
 | **M3.4** Validate relevance and groundedness | Complete | Tests cover grounded questions, unsupported questions, sources, workflow trace, and agent-routed health/risk/blocker queries in [`tests/test_milestone3_chat.py`](../tests/test_milestone3_chat.py) and [`tests/test_milestone3_complete.py`](../tests/test_milestone3_complete.py). |
 | **M4.1** Dashboard shows health, risks, actions, and scope | Complete | Dashboard in [`static/index.html`](../static/index.html) and [`static/app.js`](../static/app.js) renders health KPIs and dimensions, risks, action items, scope, executive summary, and forecast. Root-page and full-analysis API checks cover the dashboard contract. |
-| **M4.2** Incremental upload refreshes the knowledge base | Complete | [`app/api/routes_ingest.py`](../app/api/routes_ingest.py) appends newly uploaded chunks while retaining existing user documents. New uploads invalidate cached analysis; the UI clears stale result cards and prompts for a rerun. Regression tests verify retained documents, RAG retrieval of a newly uploaded update, and cache invalidation. |
+| **M4.2** Incremental upload refreshes the knowledge base | Complete | [`app/api/routes_ingest.py`](../app/api/routes_ingest.py) appends newly uploaded chunks while retaining existing user documents. Re-uploading the same filename replaces only that artifact's previous chunks. New uploads invalidate cached analysis; the UI clears stale result cards and prompts for a rerun. Regression tests verify retained documents, RAG retrieval of a newly uploaded update, cache invalidation, and replacement without stale text. |
 | **M4.3** End-to-end testing across documents, agents, and chat | Complete | Full pipeline → dashboard response → grounded chat is exercised in [`tests/test_api.py`](../tests/test_api.py); ingestion, RAG, agent, and assistant paths have focused tests. |
-| **M4.4** Technical documentation, report, and final demonstration | Complete | This report, [`README.md`](../README.md), [`architecture_design.md`](../architecture_design.md), and the demo procedure below provide the technical and presentation material. |
+| **M4.4** Technical documentation, report, and final demonstration | Complete | This report, [`README.md`](../README.md), [`architecture_design.md`](../architecture_design.md), and the demo procedure below provide the technical and presentation material. Analysis history is persisted and restorable across server restarts. |
 
 ## Evaluation Criteria
 
@@ -61,4 +61,4 @@ Milestones 1–4 have implementation coverage in the repository. Milestone 4 pro
 node --check static\app.js
 ```
 
-**Verification result:** 43 tests passed (`18.53s`); JavaScript syntax check passed. Live browser inspection confirmed the Documentation page shows only User Stories, Risk Register, and Action Items, with Blockers still available in its separate navigation page.
+**Verification result:** 45 tests passed (`9.82s`); JavaScript syntax check passed. Verification includes incremental re-upload replacement, persisted analysis history/detail retrieval, dashboard/full-pipeline data, document-format parsing, RAG retrieval, agent outputs, documentation review/export, and chat groundedness.

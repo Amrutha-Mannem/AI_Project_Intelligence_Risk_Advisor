@@ -170,6 +170,25 @@ def create_agile_template():
             "to disk, and CSV/Markdown/JSON export with an approved-items-only option.",
             "MUST HAVE", "US-10", "Amrutha Varshini", "3 - Completed"
         ),
+        (
+            "Sprint 7", "Sprint 7", "US-16",
+            "As a project lead, I want a responsive executive dashboard that combines the 100-point "
+            "health score, risks, blockers, action items, scope summary, dimensions, and delivery forecast "
+            "so I can review project status in one visual workspace.",
+            "MUST HAVE", "US-07, US-09", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 7", "Sprint 7", "US-17",
+            "As a project team member, I want to add a new meeting note or progress update incrementally "
+            "so the RAG knowledge base is refreshed while existing documents are retained.",
+            "MUST HAVE", "US-01, US-02", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 7", "Sprint 7", "US-18",
+            "As a project lead, I want analysis history, source-corpus metadata, and persisted rerun data "
+            "so I can review previous dashboard snapshots and confirm which artifacts were analyzed.",
+            "SHOULD HAVE", "US-16, US-17", "Amrutha Varshini", "3 - Completed"
+        ),
     ]
 
     status_dv = DataValidation(
@@ -222,6 +241,7 @@ def create_agile_template():
         ("Sprint 4", 2, 2, "100%"),
         ("Sprint 5", 2, 2, "100%"),
         ("Sprint 6", 5, 5, "100%"),
+        ("Sprint 7", 3, 3, "100%"),
     ]
     for ri, row in enumerate(sprint_data, 2):
         for ci, val in enumerate(row, 1):
@@ -233,7 +253,7 @@ def create_agile_template():
 
     out = OUT_DIR / "Agile_Template_v0.1.xlsx"
     wb.save(out)
-    print(f"✅  Saved: {out}")
+    print(f"Saved: {out}")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -311,6 +331,24 @@ def create_defect_tracker():
             "parser to skip bad rows and log warnings.",
             "8/3/2026", "Closed"
         ),
+        (
+            6, "Amrutha Varshini", "12/14/2026",
+            "Re-uploading a document with an existing filename could leave stale chunks "
+            "from the previous version in the incremental RAG knowledge base.",
+            "Milestone 4", "Amrutha Varshini", "Data Integrity",
+            "Added filename-based replacement: prior chunks for the same uploaded artifact "
+            "are deleted before the new document is parsed, while unrelated documents remain indexed.",
+            "12/14/2026", "Closed"
+        ),
+        (
+            7, "Amrutha Varshini", "12/15/2026",
+            "Analysis history was available only in memory and was lost when the application "
+            "server restarted.",
+            "Milestone 4", "Amrutha Varshini", "Persistence",
+            "Persisted full analysis history beside the vector index and added history detail "
+            "restoration plus source-corpus metadata after restart.",
+            "12/15/2026", "Closed"
+        ),
     ]
 
     status_dv = DataValidation(
@@ -320,7 +358,7 @@ def create_defect_tracker():
     )
     type_dv = DataValidation(
         type="list",
-        formula1='"Functionality,Performance,Logic Error,Configuration,Exception Handling,UI/UX,Security,Standards"',
+        formula1='"Functionality,Performance,Logic Error,Configuration,Exception Handling,UI/UX,Security,Standards,Data Integrity,Persistence"',
         allow_blank=True
     )
     ws.add_data_validation(status_dv)
@@ -350,7 +388,7 @@ def create_defect_tracker():
 
     out = OUT_DIR / "Defect_Tracker_Template_v0.1.xlsx"
     wb.save(out)
-    print(f"✅  Saved: {out}")
+    print(f"Saved: {out}")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -599,6 +637,44 @@ def create_unit_test_plan():
             "persisted review status, and CSV/Markdown/JSON exports.",
             "Pass"
         ),
+        (
+            17,
+            "Incremental upload preserves documents and replaces re-uploaded filenames",
+            "Upload an initial text document, upload an unrelated Markdown scope document, "
+            "then re-upload the original filename with updated content.",
+            "The knowledge base should retain unrelated documents, replace chunks belonging "
+            "to the original filename, invalidate stale cached analysis, and return the new content.",
+            "The old chunks are removed, the replacement content is searchable, the unrelated "
+            "scope document remains indexed, and orchestrator.last_analysis becomes None.",
+            "As expected — the new regression test passed: stale filename chunks were removed, "
+            "replacement content was searchable, and unrelated document chunks remained intact.",
+            "Pass"
+        ),
+        (
+            18,
+            "Analysis history persists and restores after server restart",
+            "Run a full project analysis, call /api/agents/history and /api/agents/history/{run_id}, "
+            "then construct a new orchestrator using the same temporary vector index.",
+            "The history list and selected full analysis should persist outside in-memory state "
+            "and include source-corpus document IDs.",
+            "The history endpoint returns the run and the restarted orchestrator restores the "
+            "full analysis result for the same run ID.",
+            "As expected — the history JSON was persisted and the restarted orchestrator returned "
+            "the selected dashboard analysis with source-corpus metadata.",
+            "Pass"
+        ),
+        (
+            19,
+            "Milestone 4 full suite and JavaScript syntax validation",
+            "Run python -m pytest tests -q and node --check static/app.js after completing "
+            "dashboard, incremental upload, history, and documentation changes.",
+            "All unit and integration tests should pass and the dashboard JavaScript should parse "
+            "without syntax errors.",
+            "The full suite returns 45 passed and the JavaScript syntax checker exits successfully.",
+            "As expected — 45 tests passed in 9.82 seconds and node --check static/app.js completed "
+            "with no syntax errors.",
+            "Pass"
+        ),
     ]
 
     result_dv = DataValidation(
@@ -655,7 +731,8 @@ def create_unit_test_plan():
         ("Blocker Detection Agent",   1, 1, 0, "100%"),
         ("Action Item Agent",         1, 1, 0, "100%"),
         ("Export Module",             2, 2, 0, "100%"),
-        ("TOTAL",                    16,16, 0, "100%"),
+        ("Milestone 4 Integration",   3, 3, 0, "100%"),
+        ("TOTAL",                    19,19, 0, "100%"),
     ]
     for ri, row in enumerate(summary, 2):
         for ci, val in enumerate(row, 1):
@@ -669,7 +746,7 @@ def create_unit_test_plan():
 
     out = OUT_DIR / "Unit_Test_Plan_v0.1.xlsx"
     wb.save(out)
-    print(f"✅  Saved: {out}")
+    print(f"Saved: {out}")
 
 
 if __name__ == "__main__":

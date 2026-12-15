@@ -45,6 +45,31 @@ An intelligent, multi-agent platform where software engineering teams and studen
    - One-click sample artifact loader for immediate demonstration.
    - Export reports as Markdown, JSON, and CSV (full or approved-only).
 
+## Milestone 4 – Project Insights, Incremental Intelligence & Final Delivery
+
+Milestone 4 is the integration and delivery milestone. It differs from Milestones 1–3 because those milestones build individual capabilities; Milestone 4 connects them into a continuously updated, demonstrable project-management experience.
+
+### What was added and completed
+
+| Milestone 4 requirement | Implementation in this repository |
+|---|---|
+| Project insights and risk summary dashboard | The SPA presents the 100-point health score, health grade/tier, health dimensions, identified risks, active blockers, action items, scope summary, executive narrative, and delivery forecast. |
+| Clean visual layout | The dashboard uses responsive KPI cards, dimension bars, source/document selection, dedicated navigation pages, and a grounded chat panel. |
+| Incremental document upload | `/api/ingest/upload` appends new meeting notes, progress updates, proposals, and status documents to the existing knowledge base. |
+| Re-upload behavior | Uploading the same filename replaces only that artifact's previous chunks, preventing stale text from remaining while retaining every unrelated document. |
+| Knowledge-base refresh | Successful uploads invalidate `orchestrator.last_analysis`; the dashboard clears stale cards and directs the user to rerun analysis. |
+| Analysis history | `/api/agents/history` and `/api/agents/history/{run_id}` show and restore previous full-pipeline results. Analysis history is persisted beside the vector index and restored after a server restart. |
+| Source-aware reruns | A run can target all documents or one selected document. The dashboard result includes the analyzed corpus, source names, and analysis timestamp. |
+| End-to-end validation | Automated tests cover ingestion across formats, RAG retrieval, all four agents, health scoring, documentation review/export, chat groundedness, incremental re-upload, analysis history, and dashboard API data. |
+| Technical/report/demonstration readiness | Architecture, README, milestone audit, verification commands, sample workflow, and a final presentation script are maintained in [`docs/milestone4_completion.md`](docs/milestone4_completion.md). |
+
+### Milestone difference summary
+
+- **Milestone 1** established ingestion, chunking, embeddings, and vector indexing.
+- **Milestone 2** established scope, risk, delivery, blocker, and action extraction.
+- **Milestone 3** established generated documentation, health scoring, and grounded conversational answers.
+- **Milestone 4** operationalizes the complete system: it presents one consolidated dashboard, refreshes the RAG knowledge base incrementally, preserves analysis history, and verifies the workflow from upload through agents to dashboard and chat.
+
 ---
 
 ## 💬 Milestone 3 – Conversational Project Intelligence Assistant
@@ -221,5 +246,5 @@ To enable advanced generative LLM reasoning, configure an API key either:
 - **Multi-Format Ingestion Module:** [`app/ingestion/`](app/ingestion/)
 - **Unified RAG Pipeline:** [`app/rag/`](app/rag/)
 - **Multi-Agent Pipeline & Scoring:** [`app/agents/`](app/agents/) and [`app/analytics/`](app/analytics/)
-- **Test Suite:** 43 passing unit and integration tests in [`tests/`](tests/)
+- **Test Suite:** 45 passing unit and integration tests in [`tests/`](tests/)
 - **Dashboard:** [`static/index.html`](static/index.html)
