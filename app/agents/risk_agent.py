@@ -47,6 +47,19 @@ class RiskForecastAgent(BaseAgent):
             llm=llm,
         )
 
+    @staticmethod
+    def _extract_explicit_owner(text: str) -> str:
+        owner_match = re.search(
+            r"\b(?:Owner|Assignee|Assigned\s+to|Responsible|Accountable)\s*[:=-]\s*([A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)?)",
+            text,
+            re.I,
+        )
+        if owner_match:
+            owner = owner_match.group(1).strip()
+            if owner.lower() not in {"not specified", "unassigned"}:
+                return owner
+        return "Not specified"
+
     def run(self, document_ids: Optional[List[str]] = None) -> Tuple[List[RiskItem], DeliveryForecast]:
         context = self.get_relevant_context(
             [
@@ -187,7 +200,7 @@ Respond in strictly valid JSON matching that schema.
                     imp = "High" if "blocking" in combined_l or "waiting" in combined_l else "Suggested: High"
 
                     owner_m = re.search(r"\b([A-Z][a-z]+(?:\s+[Tt]eam)?)\s+(?:will|is|reported|to)\b", support)
-                    owner = owner_m.group(1) if owner_m else "Not specified"
+                    owner = owner_m.group(1) if owner_m else self._extract_explicit_owner(support)
 
                     risks.append(
                         RiskItem(
@@ -230,8 +243,7 @@ Respond in strictly valid JSON matching that schema.
                     sev_score = int(sev_m.group(1)) if sev_m else 12
                     prob = "Not specified"
                     imp = "Suggested: High" if sev_score >= 15 else "Suggested: Medium"
-                    owner_m = re.search(r"Owner:\s*([A-Za-z]+)", sent, re.I)
-                    owner = owner_m.group(1) if owner_m else "Not specified"
+                    owner = self._extract_explicit_owner(sent)
 
                     cat = "schedule"
                     if "test" in s_lower or "automation" in s_lower:
@@ -284,7 +296,7 @@ Respond in strictly valid JSON matching that schema.
                             severity_score=min(25, max(1, sev_score)),
                             early_warning_signs=[sent],
                             mitigation_strategy="Suggested: Pair ownership / add automated verification and Definition of Ready checks.",
-                            owner="Not specified",
+                            owner=self._extract_explicit_owner(sent),
                             status="identified",
                             source_reference=clean_file,
                             supporting_sentence=sent,

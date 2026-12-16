@@ -138,6 +138,7 @@ async function loadDocuments() {
             <thead>
               <tr>
                 <th>Document Name</th>
+                <th>Mentioned Owners</th>
                 <th>Format</th>
                 <th>Chunks</th>
                 <th>Size</th>
@@ -150,6 +151,11 @@ async function loadDocuments() {
                   <td>
                     <div style="font-weight:600;color:var(--text)">${escHtml(d.file_name)}</div>
                     <div style="font-size:11px;color:var(--text-dim)">ID: ${escHtml(d.document_id)}</div>
+                  </td>
+                  <td>
+                    ${(d.mentioned_owners && d.mentioned_owners.length)
+                      ? d.mentioned_owners.map(owner => `<span class="badge badge-gray" style="margin:2px">${escHtml(owner)}</span>`).join("")
+                      : `<span style="color:var(--text-dim)">No owner names found</span>`}
                   </td>
                   <td><span class="badge badge-blue">${escHtml(d.file_type.toUpperCase())}</span></td>
                   <td><span style="font-weight:600">${d.chunks_count}</span> chunks</td>
@@ -311,6 +317,11 @@ function resetViewsToEmpty() {
   const rfForecast = document.getElementById("risk-forecast-panel");
   if (rfForecast) rfForecast.innerHTML = `<div class="empty"><p>Upload project documents and run analysis to view delivery forecast.</p></div>`;
 
+  const healthDetail = document.getElementById("health-dimension-detail");
+  if (healthDetail) healthDetail.textContent = "Select a health dimension to view its evidence and improvement guidance.";
+  const healthHistory = document.getElementById("health-history-chart");
+  if (healthHistory) healthHistory.innerHTML = `<div class="empty"><p>Run analysis more than once to see how project health changes over time.</p></div>`;
+
   const exec = document.getElementById("exec-summary");
   if (exec) exec.innerHTML = `Upload project artifacts (proposals, SRS, sprint notes, task backlog) and execute the multi-agent pipeline to generate an executive intelligence summary.`;
 
@@ -325,6 +336,9 @@ function resetViewsToEmpty() {
 
   const deliv = document.getElementById("scope-deliv-panel");
   if (deliv) deliv.innerHTML = `<div class="empty"><p>Run analysis to view deliverables and milestones.</p></div>`;
+
+  const scopeVisuals = document.getElementById("scope-visual-summary");
+  if (scopeVisuals) scopeVisuals.innerHTML = `<div class="empty"><p>Run analysis to visualize scope coverage and deliverable status.</p></div>`;
 
   const outScope = document.getElementById("scope-out-panel");
   if (outScope) outScope.innerHTML = `<div class="empty"><p>Run analysis to view out-of-scope boundaries.</p></div>`;
@@ -463,6 +477,7 @@ async function loadAnalysisHistory() {
     const r = await fetch("/api/agents/history");
     if (!r.ok) return;
     const history = await r.json();
+    renderHealthHistory(history || []);
     const select = document.getElementById("analysis-history-select");
     if (!select) return;
 
@@ -496,6 +511,46 @@ async function loadAnalysisHistory() {
   } catch (e) {
     console.error("loadAnalysisHistory error:", e);
   }
+}
+
+function renderHealthHistory(history) {
+  const el = document.getElementById("health-history-chart");
+  if (!el) return;
+  const points = (history || [])
+    .filter(item => Number.isFinite(Number(item.overall_score)))
+    .slice(-10);
+  if (!points.length) {
+    el.innerHTML = `<div class="empty"><p>Run analysis more than once to see how project health changes over time.</p></div>`;
+    return;
+  }
+
+  const width = 720;
+  const height = 190;
+  const pad = { left: 38, right: 24, top: 18, bottom: 32 };
+  const chartWidth = width - pad.left - pad.right;
+  const chartHeight = height - pad.top - pad.bottom;
+  const x = index => pad.left + (points.length === 1 ? chartWidth / 2 : index * chartWidth / (points.length - 1));
+  const y = score => pad.top + (100 - Math.max(0, Math.min(100, Number(score)))) * chartHeight / 100;
+  const grid = [0, 25, 50, 75, 100].map(score => `
+    <line x1="${pad.left}" y1="${y(score)}" x2="${width - pad.right}" y2="${y(score)}" stroke="#2d3748"/>
+    <text x="${pad.left - 8}" y="${y(score) + 3}" text-anchor="end">${score}</text>`).join("");
+  const path = points.map((point, index) => `${index ? "L" : "M"} ${x(index)} ${y(point.overall_score)}`).join(" ");
+  const markers = points.map((point, index) => `
+    <circle cx="${x(index)}" cy="${y(point.overall_score)}" r="4" fill="#4da6ff" stroke="#111827" stroke-width="2">
+      <title>${escHtml(point.project_title || "Project")} — ${point.overall_score}/100 (${escHtml(point.timestamp || "")})</title>
+    </circle>
+    <text x="${x(index)}" y="${height - 8}" text-anchor="middle">${escHtml((point.timestamp || "").slice(5, 10))}</text>`).join("");
+
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:var(--text-muted);font-size:11.5px">
+      <span>Last ${points.length} analysis runs</span>
+      <span>Latest: <strong style="color:var(--text)">${points[points.length - 1].overall_score}/100</strong></span>
+    </div>
+    <svg class="health-history-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Project health score trend">
+      ${grid}
+      <path d="${path}" fill="none" stroke="#4da6ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      ${markers}
+    </svg>`;
 }
 
 async function runSingleAgent(agentType) {
@@ -565,7 +620,7 @@ function renderAnalysis(data) {
   renderHealthDimensions(data.health_report);
   renderForecast(data.delivery_forecast);
   renderExecSummary(data.health_report);
-  renderScope(data.scope_report);
+  renderScope(data.scope_report, data.corpus?.source_names || []);
   renderRisks(data.risks, data.delivery_forecast);
   renderBlockers(data.blockers);
   renderActions(data.action_items);
@@ -618,10 +673,17 @@ function renderKPIs(data) {
   const kpiGrade  = document.getElementById("kpi-grade");
   if (kpiHealth) {
     kpiHealth.textContent = h.overall_score !== undefined ? `${h.overall_score}/100` : "—";
-    kpiHealth.style.color = h.overall_score >= 80 ? "var(--success)"
+    const score = Number(h.overall_score || 0);
+    const scoreColor = score >= 80 ? "var(--success)"
       : h.overall_score >= 65 ? "#4da6ff"
       : h.overall_score >= 50 ? "var(--warning)"
       : "var(--danger)";
+    kpiHealth.style.color = scoreColor;
+    const ring = document.getElementById("kpi-health-ring");
+    if (ring) {
+      ring.style.setProperty("--score-angle", `${Math.max(0, Math.min(100, score)) * 3.6}deg`);
+      ring.style.setProperty("--score-color", scoreColor);
+    }
   }
   if (kpiGrade) {
     const tier = h.overall_tier ? `${h.overall_tier} • ` : "";
@@ -660,13 +722,56 @@ function renderHealthDimensions(h) {
         qualitative_status: c.qualitative_status || c.status,
         explanation: c.explanation || (c.findings || []).join(" • "),
         findings: c.findings || [],
+        improvement_advice: c.improvement_advice || "",
       }));
+
+  const labels = breakdown.map(d => {
+    const name = d.dimension || d.category_name || "Dimension";
+    return name
+      .replace("Planning & Scope Definition", "Planning")
+      .replace("Timeline & Schedule Adherence", "Timeline")
+      .replace("Risk Exposure & Mitigation", "Risk")
+      .replace("Documentation Completeness", "Documentation")
+      .replace("Blocker & Impediment Resolution", "Blockers");
+  });
+  const centerX = 150;
+  const centerY = 112;
+  const radius = 72;
+  const pointAt = (index, value = 100) => {
+    const angle = (-90 + index * (360 / breakdown.length)) * Math.PI / 180;
+    const r = radius * value / 100;
+    return `${centerX + r * Math.cos(angle)},${centerY + r * Math.sin(angle)}`;
+  };
+  const axes = breakdown.map((_, i) => `<line x1="${centerX}" y1="${centerY}" x2="${pointAt(i).split(",")[0]}" y2="${pointAt(i).split(",")[1]}" stroke="#3a4a60" stroke-width="1"/>`).join("");
+  const grid = [20, 40, 60, 80, 100].map(level => {
+    const points = breakdown.map((_, i) => pointAt(i, level)).join(" ");
+    return `<polygon points="${points}" fill="none" stroke="#2d3748" stroke-width="1"/>`;
+  }).join("");
+  const scorePolygon = breakdown.map((d, i) => pointAt(i, Number(d.score || 0))).join(" ");
+  const labelText = labels.map((label, i) => {
+    const angle = (-90 + i * (360 / breakdown.length)) * Math.PI / 180;
+    const lx = centerX + (radius + 24) * Math.cos(angle);
+    const ly = centerY + (radius + 24) * Math.sin(angle);
+    const anchor = lx < centerX - 8 ? "end" : lx > centerX + 8 ? "start" : "middle";
+    return `<text x="${lx}" y="${ly + 3}" text-anchor="${anchor}">${escHtml(label)}</text>`;
+  }).join("");
+  const scoreDots = breakdown.map((d, i) => {
+    const [x, y] = pointAt(i, Number(d.score || 0)).split(",");
+    return `<circle cx="${x}" cy="${y}" r="4" fill="#4da6ff" stroke="#111827" stroke-width="2"/>`;
+  }).join("");
 
   el.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border)">
       <span style="font-size:11.5px;color:var(--text-muted)">Current Condition Tier</span>
       <span class="badge ${tierBadge}">${escHtml(tier)}</span>
     </div>
+    <svg class="health-radar" viewBox="0 0 300 220" role="img" aria-label="Project health dimension radar chart">
+      ${grid}
+      ${axes}
+      <polygon points="${scorePolygon}" fill="rgba(77,166,255,.22)" stroke="#4da6ff" stroke-width="2"/>
+      ${scoreDots}
+      ${labelText}
+    </svg>
     ${breakdown.map(dim => {
       const score = dim.score || 0;
       const color = score >= 80 ? "var(--success)" : score >= 60 ? "var(--warning)" : "var(--danger)";
@@ -678,7 +783,7 @@ function renderHealthDimensions(h) {
           ? "badge-amber"
           : "badge-red";
       return `
-        <div class="qual-dim-card">
+        <div class="qual-dim-card" data-health-index="${breakdown.indexOf(dim)}" tabindex="0" role="button">
           <div class="dim-row" style="margin-bottom:6px">
             <div class="dim-label" style="color:var(--text);font-weight:600">${escHtml(dim.dimension || dim.category_name)}</div>
             <div class="dim-track">
@@ -690,6 +795,34 @@ function renderHealthDimensions(h) {
           <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">${escHtml(dim.explanation || (dim.findings || []).join(" • "))}</div>
         </div>`;
     }).join("")}`;
+
+  const detail = document.getElementById("health-dimension-detail");
+  const cards = el.querySelectorAll(".qual-dim-card");
+  const showDimensionDetail = (card, dim) => {
+    cards.forEach(item => item.classList.remove("active"));
+    card.classList.add("active");
+    if (!detail) return;
+    const findings = (dim.findings || []).map(finding => escHtml(finding));
+    detail.innerHTML = `
+      <div style="display:flex;justify-content:space-between;gap:10px;margin-bottom:6px">
+        <strong style="color:var(--text)">${escHtml(dim.dimension || dim.category_name)}</strong>
+        <span class="badge ${dim.score >= 80 ? "badge-green" : dim.score >= 60 ? "badge-amber" : "badge-red"}">${Number(dim.score || 0).toFixed(dim.score % 1 ? 1 : 0)} / 100</span>
+      </div>
+      ${findings.length ? `<div>${findings.join("<br>")}</div>` : ""}
+      ${dim.improvement_advice ? `<div style="margin-top:7px;color:var(--text)"><strong>Recommended action:</strong> ${escHtml(dim.improvement_advice)}</div>` : ""}`;
+  };
+
+  cards.forEach((card, index) => {
+    const activate = () => showDimensionDetail(card, breakdown[index]);
+    card.addEventListener("click", activate);
+    card.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+  });
+  if (cards.length) showDimensionDetail(cards[0], breakdown[0]);
 }
 
 // 3. Delivery Forecast
@@ -751,23 +884,36 @@ function renderExecSummary(h) {
 }
 
 // 5. Scope & Objectives (Strict Layout Order: Objective First, In-Scope, Deliverables, Out-of-Scope)
-function renderScope(s) {
+function renderScope(s, sourceNames = []) {
   if (!s) return;
 
-  // 1. Primary Objective Block (Prominent)
+  // Avoid presenting details from unrelated projects as one objective.
   const objTextEl = document.getElementById("scope-objective-text");
   if (objTextEl) {
-    objTextEl.innerHTML = `
-      <div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:4px">
-        ${escHtml(s.project_title || "Project title not specified")}
-      </div>
-      <div style="font-size:13px;color:var(--text);line-height:1.6;margin-bottom:8px">
-        ${escHtml(s.project_objective || "Not specified in the selected documents.")}
-      </div>
-      <div style="font-size:11.5px;color:var(--text-dim)">
-        <strong>Target Stakeholders:</strong> ${escHtml(s.target_audience || "Not specified")}
-      </div>`;
+    const sourceSelector = document.getElementById("analysis-doc-select");
+    const sourceCount = sourceNames.length || (sourceSelector?.value
+      ? 1
+      : Math.max(0, (sourceSelector?.options.length || 0) - 1));
+    if (sourceCount > 1) {
+      objTextEl.innerHTML = `
+        <div style="font-size:13px;color:var(--warning);line-height:1.6">
+          Analysis includes ${sourceCount} documents, which may describe different projects. To avoid combining unrelated objectives, select one project document in the Project Health dashboard and rerun analysis.
+        </div>`;
+    } else {
+      objTextEl.innerHTML = `
+        <div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:4px">
+          ${escHtml(s.project_title || "Project title not specified")}
+        </div>
+        <div style="font-size:13px;color:var(--text);line-height:1.6;margin-bottom:8px">
+          ${escHtml(s.project_objective || "Not specified in the selected documents.")}
+        </div>
+        <div style="font-size:11.5px;color:var(--text-dim)">
+          <strong>Target Stakeholders:</strong> ${escHtml(s.target_audience || "Not specified")}
+        </div>`;
+    }
   }
+
+  renderScopeVisuals(s);
 
   // 2. In-Scope Items Table
   const inScopeEl = document.getElementById("scope-in-panel");
@@ -802,6 +948,7 @@ function renderScope(s) {
           </table>
         </div>`;
     }
+
   }
 
   // 3. Key Deliverables Table
@@ -834,8 +981,8 @@ function renderScope(s) {
                       <div style="font-weight:600;color:var(--text)">${escHtml(d.title)}</div>
                       <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${escHtml(d.description || "")}</div>
                     </td>
-                    <td><span class="badge badge-gray">${escHtml(d.milestone || "Phase 1")}</span></td>
-                    <td style="font-weight:500">${escHtml(d.target_date || "Sprint Schedule")}</td>
+                    <td><span class="badge badge-gray">${escHtml(d.milestone && d.milestone !== "Not specified" ? d.milestone : "Not specified")}</span></td>
+                    <td style="font-weight:500">${escHtml(d.target_date && d.target_date !== "Not specified" ? d.target_date : "Not specified")}</td>
                     <td><span class="badge badge-blue">${escHtml(d.deliverable_type || "feature")}</span></td>
                     <td><span class="badge ${statusBadge}">${escHtml((d.status || "pending").toUpperCase())}</span></td>
                   </tr>`;
@@ -851,7 +998,7 @@ function renderScope(s) {
   if (outEl) {
     const outItems = s.out_of_scope_items || [];
     if (!outItems.length) {
-      outEl.innerHTML = `<div class="empty"><p>No explicit out-of-scope boundaries were found in the selected documents.</p></div>`;
+      outEl.innerHTML = `<div class="empty"><p>No formal out-of-scope boundaries were stated in the selected documents.</p></div>`;
     } else {
       outEl.innerHTML = `
         <div class="tbl-wrap">
@@ -876,7 +1023,83 @@ function renderScope(s) {
           </table>
         </div>`;
     }
+    const limitations = s.known_limitations || [];
+    if (limitations.length) {
+      outEl.insertAdjacentHTML("beforeend", `
+        <div style="margin-top:16px">
+          <div class="card-label">Known limitations stated in the documents (${limitations.length})</div>
+          <div class="scope-limitation-list">
+            ${limitations.map(item => `
+              <article class="scope-limitation">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+                  <strong style="color:var(--text)">${escHtml(item.title)}</strong>
+                  <span class="source-tag">${escHtml(item.source_reference || "Source not specified")}</span>
+                </div>
+                <div style="margin-top:5px;color:var(--text-muted);font-size:12px">${escHtml(item.description)}</div>
+              </article>`).join("")}
+          </div>
+        </div>`);
+    }
   }
+}
+
+function renderScopeVisuals(scope) {
+  const el = document.getElementById("scope-visual-summary");
+  if (!el) return;
+  const inScope = scope.in_scope_items || [];
+  const outScope = scope.out_of_scope_items || [];
+  const deliverables = scope.key_deliverables || [];
+  const statuses = [
+    { key: "completed", label: "Completed", color: "var(--success)" },
+    { key: "in_progress", label: "In progress", color: "#4da6ff" },
+    { key: "at_risk", label: "At risk", color: "var(--danger)" },
+    { key: "pending", label: "Pending", color: "var(--warning)" },
+  ];
+  const counts = Object.fromEntries(statuses.map(status => [
+    status.key,
+    deliverables.filter(item => (item.status || "pending").toLowerCase() === status.key).length,
+  ]));
+  const total = deliverables.length || 1;
+  const roadmap = deliverables.slice(0, 6);
+  el.innerHTML = `
+    <div class="scope-metric">
+      <div class="scope-metric-label">In-scope capabilities</div>
+      <div class="scope-metric-value">${inScope.length}</div>
+      <div style="font-size:11px;color:var(--text-muted)">Requirements identified</div>
+    </div>
+    <div class="scope-metric">
+      <div class="scope-metric-label">Tracked deliverables</div>
+      <div class="scope-metric-value">${deliverables.length}</div>
+      <div style="font-size:11px;color:var(--text-muted)">Milestones and work items</div>
+    </div>
+    <div class="scope-metric">
+      <div class="scope-metric-label">Out-of-scope boundaries</div>
+      <div class="scope-metric-value" style="color:${outScope.length ? "var(--warning)" : "var(--text-muted)"}">${outScope.length}</div>
+      <div style="font-size:11px;color:var(--text-muted)">${outScope.length ? "Explicit exclusions found" : "None stated in selected documents"}</div>
+    </div>
+    <div class="scope-metric">
+      <div class="scope-metric-label">Delivery status mix</div>
+      <div class="scope-status-track" title="${statuses.map(status => `${status.label}: ${counts[status.key]}`).join(", ")}">
+        ${statuses.map(status => `<span style="width:${counts[status.key] / total * 100}%;background:${status.color}" title="${status.label}: ${counts[status.key]}"></span>`).join("")}
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+        ${statuses.filter(status => counts[status.key]).map(status => `<span style="font-size:10px;color:var(--text-muted)"><span style="color:${status.color}">●</span> ${status.label} ${counts[status.key]}</span>`).join("")}
+      </div>
+    </div>
+    ${roadmap.length ? `
+      <div class="scope-roadmap">
+        <div class="scope-metric-label" style="margin-bottom:2px">Deliverable roadmap</div>
+        ${roadmap.map(item => {
+          const status = (item.status || "pending").toLowerCase();
+          const tone = status === "completed" ? "var(--success)" : status === "at_risk" ? "var(--danger)" : status === "in_progress" ? "#4da6ff" : "var(--warning)";
+          const progress = status === "completed" ? 100 : status === "in_progress" ? 58 : status === "at_risk" ? 34 : 14;
+          return `<div class="scope-roadmap-item">
+            <span title="${escHtml(item.title)}" style="color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(item.title || "Deliverable")}</span>
+            <div class="scope-roadmap-track"><span style="width:${progress}%;background:${tone}"></span></div>
+            <span style="color:${tone};text-align:right">${escHtml(status.replace("_", " "))}</span>
+          </div>`;
+        }).join("")}
+      </div>` : ""}`;
 }
 
 // 6. Risk Register & 5x5 Matrix (with Source File Column)
@@ -1718,73 +1941,40 @@ function isApprovedOnlyChecked() {
   return Boolean(document.getElementById("export-approved-only")?.checked || document.getElementById("doc-approved-only")?.checked);
 }
 
-async function exportMarkdown() {
-  try {
-    const approvedOnly = isApprovedOnlyChecked();
-    const r = await fetch(`/api/export/markdown?approved_only=${approvedOnly}`);
-    if (!r.ok) { toast("Execute analysis or generate documentation before exporting reports.", "error"); return; }
-    const blob = await r.blob();
-    downloadBlob(blob, "Project_Intelligence_Report.md");
-    toast("Markdown report downloaded", "success");
-  } catch (e) {
-    toast("Export failed: " + e.message, "error");
-  }
+function exportUrl(format, artifact = null) {
+  const params = new URLSearchParams({ approved_only: String(isApprovedOnlyChecked()) });
+  if (artifact) params.set("artifact", artifact);
+  return `/api/export/${format}?${params.toString()}`;
 }
 
-async function exportJSON() {
-  try {
-    const approvedOnly = isApprovedOnlyChecked();
-    const r = await fetch(`/api/export/json?approved_only=${approvedOnly}`);
-    if (!r.ok) { toast("Execute analysis or generate documentation before exporting data.", "error"); return; }
-    const blob = await r.blob();
-    downloadBlob(blob, "Project_Intelligence_Data.json");
-    toast("JSON report downloaded", "success");
-  } catch (e) {
-    toast("Export failed: " + e.message, "error");
-  }
+function startExport(url, filename, message) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(() => link.remove(), 1000);
+  toast(message, "success");
 }
 
-async function exportCSV() {
-  try {
-    const approvedOnly = isApprovedOnlyChecked();
-    const r = await fetch(`/api/export/csv?approved_only=${approvedOnly}`);
-    if (!r.ok) { toast("Execute analysis or generate documentation before exporting CSV.", "error"); return; }
-    const blob = await r.blob();
-    downloadBlob(blob, "Project_Documentation_Export.csv");
-    toast("CSV export downloaded", "success");
-  } catch (e) {
-    toast("Export failed: " + e.message, "error");
-  }
+function exportMarkdown() {
+  startExport(exportUrl("markdown"), "Project_Intelligence_Report.md", "Markdown report download started");
 }
 
-async function exportDocumentationArtifact(artifact, format) {
-  try {
-    const params = new URLSearchParams({ approved_only: String(isApprovedOnlyChecked()) });
-    if (artifact) params.set("artifact", artifact);
-    const r = await fetch(`/api/export/${format}?${params.toString()}`);
-    if (!r.ok) {
-      const err = await r.json();
-      throw new Error(err.detail || "Documentation export failed");
-    }
-    const blob = await r.blob();
-    const extension = format === "excel" ? "xlsx" : "csv";
-    const filename = artifact
-      ? `${artifact}.${extension}`
-      : "project_documentation_workbook.xlsx";
-    downloadBlob(blob, filename);
-    toast(`${artifact ? artifact.replaceAll("_", " ") : "Full workbook"} exported`, "success");
-  } catch (e) {
-    toast("Documentation export failed: " + e.message, "error");
-  }
+function exportJSON() {
+  startExport(exportUrl("json"), "Project_Intelligence_Data.json", "JSON report download started");
 }
 
-function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+function exportCSV() {
+  startExport(exportUrl("csv"), "Project_Documentation_Export.csv", "CSV export download started");
+}
+
+function exportDocumentationArtifact(artifact, format) {
+  const extension = format === "excel" ? "xlsx" : "csv";
+  const filename = artifact ? `${artifact}.${extension}` : "project_documentation_workbook.xlsx";
+  const message = `${artifact ? artifact.replaceAll("_", " ") : "Full workbook"} download started`;
+  startExport(exportUrl(format, artifact), filename, message);
 }
 
 // ═══════════════════════════════════════════════════

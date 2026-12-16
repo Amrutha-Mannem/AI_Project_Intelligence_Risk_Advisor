@@ -100,6 +100,29 @@ Respond in strictly valid JSON matching this schema:
                         item["milestone"] = "Not specified"
                     deliverables.append(Deliverable(**item))
 
+                # Merge in locally verified evidence if an external/local LLM
+                # returned an incomplete scope. This prevents explicit out-of-scope
+                # boundaries and tabular milestones from disappearing from the UI.
+                heuristic = self._heuristic_extraction(context, document_ids=document_ids)
+                def scope_key(item: ScopeItem) -> str:
+                    return re.sub(r"[^a-z0-9]+", "", f"{item.title} {item.description}".lower())[:55]
+
+                existing_out = {scope_key(item) for item in out_scope}
+                for item in heuristic.out_of_scope_items:
+                    if scope_key(item) not in existing_out:
+                        out_scope.append(item)
+                        existing_out.add(scope_key(item))
+
+                def deliverable_key(item: Deliverable) -> str:
+                    return re.sub(r"[^a-z0-9]+", "", f"{item.title} {item.description}".lower())[:55]
+
+                existing_deliverables = {deliverable_key(item) for item in deliverables}
+                for item in heuristic.key_deliverables:
+                    if deliverable_key(item) not in existing_deliverables:
+                        deliverables.append(item)
+                        existing_deliverables.add(deliverable_key(item))
+                known_limitations = heuristic.known_limitations
+
                 self.last_engine_used = self.llm.last_engine
                 self.last_llm_error = self.llm.last_error
                 return ScopeReport(
@@ -108,6 +131,7 @@ Respond in strictly valid JSON matching this schema:
                     target_audience=json_data.get("target_audience") or "Not specified",
                     in_scope_items=in_scope,
                     out_of_scope_items=out_scope,
+                    known_limitations=known_limitations,
                     key_deliverables=deliverables,
                     summary=json_data.get("summary", "Scope extracted from uploaded artifacts."),
                 )
@@ -132,10 +156,15 @@ Respond in strictly valid JSON matching this schema:
         clean = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", clean)
         normalized = re.sub(r"\s+", " ", clean).strip().strip(":").lower()
         if re.fullmatch(
-            r"(?:project\s+)?(?:out[- ]of[- ]scope|scope exclusions?|exclusions?|non[- ]goals?)(?:\s+(?:items?|boundaries|constraints))?",
+            r"(?:(?:explicit|project)\s+)?(?:out[- ]of[- ]scope|scope exclusions?|exclusions?|non[- ]goals?)(?:\s+(?:items?|boundaries|constraints))?",
             normalized,
         ):
             return "out"
+        if re.fullmatch(
+            r"(?:(?:current|known|documented|project)\s+)*(?:status\s+and\s+)?(?:known\s+)?limitations?(?:\s+and\s+status)?",
+            normalized,
+        ):
+            return "limitations"
         if re.fullmatch(
             r"(?:project\s+)?(?:in[- ]scope|scope inclusions?|included scope)(?:\s+(?:items?|features?|requirements?))?",
             normalized,
@@ -167,6 +196,7 @@ Respond in strictly valid JSON matching this schema:
                 target_audience="Not specified",
                 in_scope_items=[],
                 out_of_scope_items=[],
+                known_limitations=[],
                 key_deliverables=[],
                 summary="No project documents available in the selected scope.",
             )
@@ -249,6 +279,10 @@ Respond in strictly valid JSON matching this schema:
         target_audience = "Not specified"
         for line in early_lines + all_lines:
             clean = re.sub(r"^#+\s*", "", line).strip()
+            attendees_match = re.match(r"^Attendees?\s*:\s*(.+)$", clean, re.I)
+            if attendees_match:
+                target_audience = attendees_match.group(1).strip()[:180]
+                break
             if any(k in clean.lower() for k in ["target audience", "stakeholder", "intended for", "target users", "users:", "attendees:"]):
                 cand = re.sub(r"^[-*#\s\d\.]*[\w\s/&]+[:=-]\s*", "", clean).strip()[:120]
                 if cand:
@@ -258,11 +292,19 @@ Respond in strictly valid JSON matching this schema:
         in_scope: List[ScopeItem] = []
         deliverables: List[Deliverable] = []
         out_of_scope: List[ScopeItem] = []
+        known_limitations: List[ScopeItem] = []
         section_by_document: Dict[str, Optional[str]] = {}
 
         seen_in = set()
         seen_out = set()
         seen_del = set()
+        limitation_labels = (
+            "Maps", "AI agent", "Offline mode", "Safety alerts", "Testing",
+            "Sample data", "Tally scripts", "Broken reference", "Duplication",
+            "Navigation", "Branding", "Documentation", "Quality",
+        )
+        limitation_by_key: Dict[str, ScopeItem] = {}
+        last_limitation_by_source: Dict[str, ScopeItem] = {}
 
         def _norm_key(text: str) -> str:
             return re.sub(r"[^a-z0-9]+", "", text.lower())[:55]
@@ -323,15 +365,98 @@ Respond in strictly valid JSON matching this schema:
                 if len(clean_line) < 12:
                     continue
 
+                if current_section == "limitations":
+                    if line_lower.startswith(("area ", "the project is still in development", "the areas below", "these points", "the following table")):
+                        continue
+
+                    label = next(
+                        (candidate for candidate in limitation_labels if clean_line.lower().startswith(candidate.lower() + " ")),
+                        None,
+                    )
+                    if label:
+                        key = f"{current_source.lower()}:{label.lower()}"
+                        item = limitation_by_key.get(key)
+                        if item is None:
+                            item = ScopeItem(
+                                id=f"LIM-{len(known_limitations)+1:02d}",
+                                title=label,
+                                description=clean_line,
+                                category="known_limitation",
+                                in_scope=False,
+                                confidence=0.9,
+                                source_reference=current_source,
+                                supporting_sentence=clean_line,
+                            )
+                            limitation_by_key[key] = item
+                            known_limitations.append(item)
+                        elif clean_line not in item.description:
+                            item.description = f"{item.description} {clean_line}"
+                            item.supporting_sentence = item.description
+                        last_limitation_by_source[current_source] = item
+                        continue
+
+                    previous_limitation = last_limitation_by_source.get(current_source)
+                    if previous_limitation:
+                        if clean_line not in previous_limitation.description:
+                            previous_limitation.description = f"{previous_limitation.description} {clean_line}"
+                            previous_limitation.supporting_sentence = previous_limitation.description
+                        continue
+
+                limitation_evidence = any(
+                    marker in line_lower
+                    for marker in (
+                        "not yet", "not currently", "not supported", "not implemented",
+                        "not available", "not built", "still in development",
+                        "simulated, not real", "inaccurate", "inconsistent",
+                        "cannot yet", "unable to", "does not", "no user authentication",
+                        "no data loading", "empty",
+                    )
+                )
+                if (
+                    current_section == "limitations"
+                    and limitation_evidence
+                    and not line_lower.startswith(("area ", "the areas below", "these points"))
+                ):
+                    key = _norm_key(clean_line)
+                    unique_key = f"{current_source.lower()}:{key}"
+                    item = limitation_by_key.get(unique_key)
+                    if key and item is None:
+                        title = clean_line.split("|", 1)[0].strip()
+                        item = ScopeItem(
+                            id=f"LIM-{len(known_limitations)+1:02d}",
+                            title=title[:70],
+                            description=clean_line,
+                            category="known_limitation",
+                            in_scope=False,
+                            confidence=0.9,
+                            source_reference=current_source,
+                            supporting_sentence=clean_line,
+                        )
+                        limitation_by_key[unique_key] = item
+                        known_limitations.append(item)
+                    if item:
+                        last_limitation_by_source[current_source] = item
+                    continue
+
                 # Out of scope boundaries
-                if current_section == "out" or any(k in line_lower for k in ["out of scope", "future phase", "excluded", "deferred to phase 2", "not included", "non-goal", "out-of-scope"]):
+                if (
+                    current_section == "out"
+                    or re.match(r"^oos[- ]?\d+\b", clean_line, re.I)
+                    or any(k in line_lower for k in ["out of scope", "future phase", "excluded", "deferred to phase 2", "not included", "non-goal", "out-of-scope"])
+                ):
                     key = _norm_key(clean_line)
                     if key and key not in seen_out:
                         seen_out.add(key)
+                        title_line = re.sub(
+                            r"^(?:(?:out\s*of\s*scope(?:\s+for\s+phase\s*\d+)?)|oos[- ]?\d+)\s*:?\s*",
+                            "",
+                            clean_line,
+                            flags=re.I,
+                        ).strip(" -*")
                         out_of_scope.append(
                             ScopeItem(
                                 id=f"OOS-{len(out_of_scope)+1:02d}",
-                                title=clean_line[:70],
+                                title=title_line[:70] or clean_line[:70],
                                 description=clean_line,
                                 category="out_of_scope",
                                 in_scope=False,
@@ -346,13 +471,14 @@ Respond in strictly valid JSON matching this schema:
                     if key and key not in seen_del:
                         seen_del.add(key)
                         date_match = re.search(
-                            r"\b(202\d[-/]\d{1,2}[-/]\d{1,2}|week\s*\d+|sprint\s*\d+|phase\s*\d+|monday|tuesday|wednesday|thursday|friday|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,\s*202\d)?)\b",
+                            r"\b(202\d[-/]\d{1,2}[-/]\d{1,2}|week\s*\d+(?:\s*[-–]\s*\d+)?|sprint\s*\d+|phase\s*\d+|monday|tuesday|wednesday|thursday|friday|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,\s*202\d)?|\b\d{1,2}/\d{1,2}/202\d)\b",
                             line,
                             re.I,
                         )
                         target_date = date_match.group(0) if date_match else "Not specified"
                         ms_match = re.search(r"\b(milestone\s*\d+|phase\s*\d+|sprint\s*\d+)\b", line, re.I)
                         milestone_val = ms_match.group(0) if ms_match else "Not specified"
+                        status = "at_risk" if any(k in line_lower for k in ("behind", "slip", "slipped", "delayed", "at risk", "blocking", "blocked")) else ("completed" if any(k in line_lower for k in ("completed", "done", "finished")) else ("in_progress" if "progress" in line_lower else "pending"))
                         deliverables.append(
                             Deliverable(
                                 id=f"DEL-{len(deliverables)+1:02d}",
@@ -360,8 +486,8 @@ Respond in strictly valid JSON matching this schema:
                                 description=clean_line,
                                 target_date=target_date,
                                 milestone=milestone_val,
-                                status="in_progress" if "progress" in line_lower else "pending",
-                                deliverable_type="feature" if "feature" in line_lower else "code",
+                                status=status,
+                                deliverable_type="documentation" if "document" in line_lower else ("test" if "test" in line_lower else ("deployment" if "deploy" in line_lower else "feature")),
                                 source_reference=current_source,
                                 supporting_sentence=clean_line,
                             )
@@ -419,6 +545,7 @@ Respond in strictly valid JSON matching this schema:
             target_audience=target_audience,
             in_scope_items=self.limit_by_source(in_scope, 10),
             out_of_scope_items=self.limit_by_source(out_of_scope, 6),
+            known_limitations=self.limit_by_source(known_limitations, 10),
             key_deliverables=self.limit_by_source(deliverables, 10),
             summary=(
                 f"Extracted {len(self.limit_by_source(in_scope, 10))} in-scope items and "

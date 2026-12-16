@@ -41,6 +41,7 @@ def test_scope_agent(isolated_orchestrator):
     assert report.project_title
     assert len(report.in_scope_items) > 0
     assert len(report.key_deliverables) > 0
+    assert len(report.out_of_scope_items) > 0
 
 
 def test_risk_forecast_agent(isolated_orchestrator):

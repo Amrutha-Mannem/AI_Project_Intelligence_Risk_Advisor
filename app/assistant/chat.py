@@ -7,7 +7,7 @@ from app.rag.vector_store import VectorStore
 from app.agents.llm_provider import LLMProvider
 from app.models.chat import ChatQuery, ChatResponse, Citation, SourceReference
 
-MIN_SIMILARITY_THRESHOLD = 0.28
+MIN_SIMILARITY_THRESHOLD = 0.22
 
 _QUERY_STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "could",
@@ -202,11 +202,18 @@ def retrieve(
     for chunk, score, citation in raw_results:
         overlap_count, overlap_ratio = _token_overlap_ratio(search_query, chunk.content)
         # Accept chunk if score passes threshold AND (content word matched or strong semantic score)
-        if score >= min_score and (overlap_count >= 1 or score >= 0.42):
+        if score >= min_score and (overlap_count >= 1 or score >= 0.36):
             filtered_results.append((chunk, score, citation))
 
     max_raw_score = max((float(s) for _, s, _ in raw_results), default=0.0)
     passed_threshold = len(filtered_results) > 0
+
+    # Agent-routed project questions should use structured findings even when
+    # document wording differs substantially from the question. Keep this
+    # restricted to known project intents so unrelated/general questions remain
+    # subject to the grounding guardrail.
+    if not passed_threshold and intent != "general" and max_raw_score >= 0.18:
+        passed_threshold = True
 
     # If the user asked an explicit project-health/agent question and documents exist
     # with at least weak lexical relevance, allow threshold only when chunks actually matched.
@@ -519,7 +526,7 @@ def generate(
     chunks = res.get("chunks", [])
     passed = res.get("passed_threshold", False)
 
-    if not passed or not chunks:
+    if not passed or (not chunks and not res.get("agent_context")):
         total_chunks = res.get("total_chunks", 0)
         if total_chunks == 0:
             msg = (

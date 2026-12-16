@@ -200,6 +200,81 @@ def test_scope_agent_extracts_items_listed_under_scope_headings(tmp_path):
     assert all(not item.in_scope for item in report.out_of_scope_items)
 
 
+def test_scope_agent_extracts_explicit_out_of_scope_heading_and_ids(tmp_path):
+    store, chunker, embedder, orch, _ = _setup_temp_pipeline(tmp_path)
+    _add_text_doc(
+        store,
+        chunker,
+        embedder,
+        "doc_explicit_exclusions",
+        "release_scope.txt",
+        (
+            "# Release Scope\n"
+            "## Explicit Out-of-Scope Items\n"
+            "- OOS-01: Native mobile apps are excluded from this release.\n"
+            "- OOS-02: ERP integration is deferred to Phase 2.\n"
+        ),
+    )
+
+    report = orch.scope_agent.run()
+
+    assert len(report.out_of_scope_items) == 2
+    assert [item.title for item in report.out_of_scope_items] == [
+        "Native mobile apps are excluded from this release.",
+        "ERP integration is deferred to Phase 2.",
+    ]
+
+
+def test_scope_agent_keeps_documented_limitations_separate_from_exclusions(tmp_path):
+    store, chunker, embedder, orch, _ = _setup_temp_pipeline(tmp_path)
+    _add_text_doc(
+        store,
+        chunker,
+        embedder,
+        "doc_limitations_scope",
+        "status_report.txt",
+        (
+            "# Current Status and Known Limitations\n"
+            "Bus positions are simulated, not real. The route marker is inaccurate on small screens.\n"
+            "## Next Steps\n"
+            "Connect live vehicle tracking data.\n"
+        ),
+    )
+
+    report = orch.scope_agent.run()
+
+    assert report.out_of_scope_items == []
+    assert len(report.known_limitations) == 1
+    assert report.known_limitations[0].source_reference == "status_report.txt"
+    assert "simulated, not real" in report.known_limitations[0].description.lower()
+
+
+def test_scope_agent_joins_wrapped_limitation_table_rows(tmp_path):
+    store, chunker, embedder, orch, _ = _setup_temp_pipeline(tmp_path)
+    _add_text_doc(
+        store,
+        chunker,
+        embedder,
+        "doc_wrapped_limitations",
+        "status_report.txt",
+        (
+            "## Current Status and Known Limitations\n"
+            "Maps Bus positions are simulated, not real.\n"
+            "Marker placement is inaccurate on mobile screens.\n"
+            "AI agent Replies lack source citations.\n"
+            "Citation links are broken.\n"
+            "## Next Steps\n"
+            "Connect live vehicle tracking data.\n"
+        ),
+    )
+
+    report = orch.scope_agent.run()
+
+    assert [item.title for item in report.known_limitations] == ["Maps", "AI agent"]
+    assert "inaccurate on mobile screens" in report.known_limitations[0].description
+    assert "Citation links are broken" in report.known_limitations[1].description
+
+
 def test_blocker_agent_extracts_open_blockers_from_section_and_ignores_resolved_section(tmp_path):
     store, chunker, embedder, orch, _ = _setup_temp_pipeline(tmp_path)
     _add_text_doc(

@@ -111,6 +111,27 @@ def test_root_index():
     assert 'data-tab="decisions"' not in page
 
 
+def test_indexed_documents_expose_explicit_owner_names():
+    upload = client.post(
+        "/api/ingest/upload",
+        files=[(
+            "files",
+            (
+                "owned_sprint.txt",
+                b"Attendees: Sarah (Tech Lead), Priya (Backend), Alex (ML/Data)\n"
+                b"Action: Alex to fix the embedding pipeline. Owner: Alex | Priority: Critical",
+                "text/plain",
+            ),
+        )],
+    )
+    assert upload.status_code == 200
+    documents = client.get("/api/ingest/documents").json()
+    owned = next(d for d in documents if d["file_name"] == "owned_sprint.txt")
+    assert {"Sarah", "Priya", "Alex"} <= set(owned["mentioned_owners"])
+    for doc_id in {c.document_id for c in routes_ingest.vector_store.chunks if c.source_name == "owned_sprint.txt"}:
+        client.delete(f"/api/ingest/documents/{doc_id}")
+
+
 def test_incremental_upload_updates_knowledge_base_and_invalidates_analysis():
     first = client.post(
         "/api/ingest/upload",
@@ -288,6 +309,17 @@ def test_export_markdown():
     response = client.get("/api/export/markdown")
     if response.status_code == 200:
         assert "# AI Project Intelligence & Risk Advisor Report" in response.text
+
+
+def test_export_json_sets_attachment_filename(monkeypatch):
+    monkeypatch.setattr(routes_export, "_get_export_context", lambda approved_only=False: {"example": True})
+
+    response = client.get("/api/export/json")
+
+    assert response.status_code == 200
+    assert "attachment" in response.headers["content-disposition"]
+    assert response.headers["content-disposition"].endswith("project_intelligence_data.json")
+    assert response.json() == {"example": True}
 
 
 def test_projects_and_upload_attach():

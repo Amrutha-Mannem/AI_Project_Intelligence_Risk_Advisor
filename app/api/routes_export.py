@@ -3,6 +3,7 @@ import csv
 import io
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Response, HTTPException, Query
+from fastapi.responses import JSONResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from pydantic import BaseModel
@@ -361,7 +362,10 @@ async def export_markdown_report(approved_only: bool = Query(default=False)):
 
 @router.get("/json")
 async def export_json_report(approved_only: bool = Query(default=False)):
-    return _get_export_context(approved_only=approved_only)
+    return JSONResponse(
+        content=_get_export_context(approved_only=approved_only),
+        headers={"Content-Disposition": "attachment; filename=project_intelligence_data.json"},
+    )
 
 
 @router.get("/csv")

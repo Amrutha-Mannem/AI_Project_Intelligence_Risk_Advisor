@@ -13,6 +13,49 @@ from app.api.routes_projects import _load_projects, add_documents_to_project
 router = APIRouter(prefix="/api/ingest", tags=["Document Ingestion"])
 
 
+def _extract_mentioned_owners(text: str) -> List[str]:
+    """Extract owner/assignee names explicitly mentioned in a document."""
+    owners: List[str] = []
+
+    def add(value: str):
+        cleaned = re.sub(r"\s+", " ", value).strip(" \t|;,.-")
+        if not cleaned:
+            return
+        if re.search(r"\b(?:critical|high|medium|low|pending|todo|completed|in progress)\b", cleaned, re.I):
+            return
+        if cleaned.lower() not in {name.lower() for name in owners}:
+            owners.append(cleaned)
+
+    # Explicit owner fields: Owner:, Assignee:, Assigned to:, Responsible:, Lead:
+    labeled = re.findall(
+        r"\b(?:Owner|Assignee|Assigned\s+To|Responsible|Accountable|Project\s+Manager|Tech\s+Lead|Product\s+Owner|Lead)\s*[:=-]\s*([A-Za-z][A-Za-z0-9._ -]{1,70}?)(?=\s*(?:\||$|\.|,|;|Owner:|Assignee:|Priority:|Due(?:_Date)?[:=]))",
+        text,
+        re.I | re.M,
+    )
+    for value in labeled:
+        add(re.split(r"\s+(?:\||Priority|Due|Status)\b", value, maxsplit=1, flags=re.I)[0].strip())
+
+    # CSV/structured assignee fields.
+    for value in re.findall(r"\bAssignee\s*:\s*([^|\r\n]+)", text, re.I):
+        add(value)
+
+    # Meeting attendee lists.
+    attendee_block = re.search(r"\bAttendees?\s*:\s*(.+)", text, re.I)
+    if attendee_block:
+        for name in re.findall(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?:\s+\([^)]+\))?", attendee_block.group(1)):
+            add(name)
+
+    # Explicit commitments: "Priya to publish", "Alex will resolve", "Elena to conduct".
+    for value in re.findall(
+        r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:to\s+[a-z]|\b(?:will|should|must)\b)",
+        text,
+    ):
+        if value.lower() not in {"the", "this", "that", "action", "blocker", "team"}:
+            add(value)
+
+    return owners[:12]
+
+
 @router.post("/upload", response_model=List[IngestionResult])
 async def upload_documents(files: List[UploadFile] = File(...), project_id: Optional[str] = None):
     if project_id is not None:
@@ -226,10 +269,15 @@ async def list_documents() -> List[Dict[str, Any]]:
                 "total_chars": 0,
                 "total_words": 0,
                 "is_sample": d_id.startswith("sample_"),
+                "mentioned_owners": [],
             }
         doc_map[d_id]["chunks_count"] += 1
         doc_map[d_id]["total_chars"] += len(chunk.content)
         doc_map[d_id]["total_words"] += len(chunk.content.split())
+        for owner in _extract_mentioned_owners(chunk.content):
+            if owner not in doc_map[d_id]["mentioned_owners"]:
+                doc_map[d_id]["mentioned_owners"].append(owner)
+        doc_map[d_id]["mentioned_owners"] = doc_map[d_id]["mentioned_owners"][:12]
 
     return list(doc_map.values())
 

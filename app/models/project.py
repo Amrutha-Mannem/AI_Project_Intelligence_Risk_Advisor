@@ -38,6 +38,7 @@ class ScopeReport(BaseModel):
     target_audience: str
     in_scope_items: List[ScopeItem]
     out_of_scope_items: List[ScopeItem]
+    known_limitations: List[ScopeItem] = Field(default_factory=list)
     key_deliverables: List[Deliverable]
     summary: str
 
