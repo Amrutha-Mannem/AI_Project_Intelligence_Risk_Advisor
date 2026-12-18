@@ -269,57 +269,40 @@ class HealthScorer:
         else:
             overall_tier = "Several issues"
 
+        dim_specs = [
+            ("Scope Clarity", planning_cat, scope_qual, scope_expl, {}),
+            ("Timeline Risk", timeline_cat, timeline_qual, timeline_expl, {"dependency_cascades": cascades}),
+            (
+                "Blocker Volume",
+                blocker_cat,
+                blocker_qual,
+                blocker_expl,
+                {
+                    "open_count": len(open_blockers),
+                    "critical_count": len(crit_blockers),
+                    "high_count": len(high_blockers),
+                    "age_summary": age_info["age_summary"],
+                },
+            ),
+            ("Risk Exposure", risk_cat, risk_qual, risk_expl, {"high_risks_count": len(high_risks)}),
+            ("Documentation", doc_cat, doc_qual, doc_expl, {"user_story_count": len(doc_bundle.user_stories)}),
+        ]
         dimension_breakdown = [
             {
-                "dimension": "Scope Clarity",
-                "category_name": planning_cat.category_name,
-                "score": planning_cat.score,
-                "status": planning_cat.status,
-                "qualitative_status": scope_qual,
-                "explanation": scope_expl,
-                "findings": planning_cat.findings,
-            },
-            {
-                "dimension": "Timeline Risk",
-                "category_name": timeline_cat.category_name,
-                "score": timeline_cat.score,
-                "status": timeline_cat.status,
-                "qualitative_status": timeline_qual,
-                "explanation": timeline_expl,
-                "dependency_cascades": cascades,
-                "findings": timeline_cat.findings,
-            },
-            {
-                "dimension": "Blocker Volume",
-                "category_name": blocker_cat.category_name,
-                "score": blocker_cat.score,
-                "status": blocker_cat.status,
-                "qualitative_status": blocker_qual,
-                "explanation": blocker_expl,
-                "open_count": len(open_blockers),
-                "critical_count": len(crit_blockers),
-                "high_count": len(high_blockers),
-                "age_summary": age_info["age_summary"],
-                "findings": blocker_cat.findings,
-            },
-            {
-                "dimension": "Risk Exposure",
-                "category_name": risk_cat.category_name,
-                "score": risk_cat.score,
-                "status": risk_cat.status,
-                "qualitative_status": risk_qual,
-                "explanation": risk_expl,
-                "findings": risk_cat.findings,
-            },
-            {
-                "dimension": "Documentation",
-                "category_name": doc_cat.category_name,
-                "score": doc_cat.score,
-                "status": doc_cat.status,
-                "qualitative_status": doc_qual,
-                "explanation": doc_expl,
-                "findings": doc_cat.findings,
-            },
+                "dimension": dim_name,
+                "category_name": cat.category_name,
+                "score": cat.score,
+                "weight": cat.weight,
+                "weight_pct": round(cat.weight * 100),
+                "weighted_contribution": round(cat.score * cat.weight, 1),
+                "status": cat.status,
+                "qualitative_status": qual_status,
+                "explanation": expl,
+                "findings": cat.findings,
+                "improvement_advice": cat.improvement_advice,
+                **extras,
+            }
+            for dim_name, cat, qual_status, expl, extras in dim_specs
         ]
 
         # Executive Summary

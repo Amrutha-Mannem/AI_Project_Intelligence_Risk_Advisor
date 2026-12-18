@@ -73,3 +73,20 @@ def test_health_scorer_algorithm(isolated_orchestrator):
     assert "health_grade" in health
     assert len(health["categories"]) == 5
     assert "Planning" in health["radar_metrics"]
+    assert len(health["recommended_immediate_actions"]) > 0
+
+    breakdown = health["dimension_breakdown"]
+    assert len(breakdown) == 5
+    total_weight = sum(d["weight"] for d in breakdown)
+    assert total_weight == pytest.approx(1.0)
+    for dim in breakdown:
+        assert "weight_pct" in dim
+        assert "weighted_contribution" in dim
+        assert dim["improvement_advice"]
+        assert dim["qualitative_status"]
+        assert dim["explanation"]
+
+    blocker_dim = next(d for d in breakdown if d["dimension"] == "Blocker Volume")
+    assert "open_count" in blocker_dim
+    assert "critical_count" in blocker_dim
+    assert "age_summary" in blocker_dim

@@ -17,6 +17,11 @@ router = APIRouter(prefix="/api/export", tags=["Export & Settings"])
 class KeyUpdateRequest(BaseModel):
     gemini_api_key: Optional[str] = None
     openai_api_key: Optional[str] = None
+    gemini_model: Optional[str] = None
+    clear_gemini: bool = False
+    clear_openai: bool = False
+    test_connection: bool = False
+    persist_env: bool = False
 
 
 def _filter_approved(items: List[Dict[str, Any]], approved_only: bool) -> List[Dict[str, Any]]:
@@ -237,14 +242,20 @@ async def update_api_keys(req: KeyUpdateRequest):
     llm_provider.update_keys(
         gemini_key=req.gemini_api_key,
         openai_key=req.openai_api_key,
+        gemini_model=req.gemini_model,
+        clear_gemini=req.clear_gemini,
+        clear_openai=req.clear_openai,
+        persist_env=req.persist_env,
     )
+    verification = llm_provider.test_connections() if req.test_connection else None
     return {
         "status": "success",
         "active_provider": llm_provider.get_active_provider_name(),
-        "gemini_model": settings.gemini_model,
+        "gemini_model": llm_provider.gemini_model,
         "gemini_configured": bool(llm_provider.gemini_key),
         "openai_configured": bool(llm_provider.openai_key),
         "last_error": llm_provider.last_error,
+        "verification": verification,
     }
 
 
@@ -252,7 +263,7 @@ async def update_api_keys(req: KeyUpdateRequest):
 async def get_system_status():
     return {
         "active_provider": llm_provider.get_active_provider_name(),
-        "gemini_model": settings.gemini_model,
+        "gemini_model": llm_provider.gemini_model,
         "gemini_configured": bool(llm_provider.gemini_key),
         "openai_configured": bool(llm_provider.openai_key),
         "last_error": llm_provider.last_error,

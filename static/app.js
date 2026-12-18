@@ -45,6 +45,190 @@ function navigateTo(pageId) {
   if (btn) btn.click();
 }
 
+function focusHealthDimensions() {
+  navigateTo("page-overview");
+  const panel = document.getElementById("dim-bars");
+  if (panel) {
+    panel.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  const detail = document.getElementById("health-dimension-detail");
+  if (detail) {
+    detail.style.borderLeftColor = "var(--accent)";
+    setTimeout(() => { detail.style.borderLeftColor = "var(--primary)"; }, 1200);
+  }
+}
+
+function openActionsFromDashboard() {
+  navigateTo("page-documentation");
+  const actionTabBtn = Array.from(document.querySelectorAll("#page-documentation button")).find(
+    b => /action items/i.test(b.textContent || "")
+  );
+  if (actionTabBtn) actionTabBtn.click();
+}
+
+async function focusAndAnalyzeDoc(docId) {
+  const sel = document.getElementById("analysis-doc-select");
+  if (sel && docId) sel.value = docId;
+  if (typeof analyzeSingleDoc === "function") {
+    return analyzeSingleDoc(docId);
+  }
+}
+
+async function refreshProjectHealth(forceRefresh = false) {
+  const sel = document.getElementById("analysis-doc-select");
+  const docId = sel ? sel.value : "";
+  const params = new URLSearchParams();
+  if (docId) params.append("document_ids", docId);
+  if (forceRefresh) params.set("refresh", "true");
+
+  const btn = document.getElementById("btn-health-check");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Computing...";
+  }
+  try {
+    const r = await fetch(`/api/health/score?${params.toString()}`);
+    if (!r.ok) {
+      const errText = await r.text();
+      throw new Error(errText || `HTTP ${r.status}`);
+    }
+    const health = await r.json();
+    const latestResp = await fetch("/api/agents/latest");
+    if (latestResp.ok) {
+      const latest = await latestResp.json();
+      if (latest && latest.health_report) {
+        latest.health_report = health;
+        currentAnalysis = latest;
+        if (typeof renderAnalysis === "function") {
+          renderAnalysis(latest);
+        }
+      }
+    } else if (typeof renderHealthDimensions === "function") {
+      renderHealthDimensions(health);
+      renderExecSummary(health);
+    }
+    loadAnalysisHistory();
+    toast(`Project Health: ${Math.round(health.overall_score || 0)}/100 (${health.overall_tier || "Computed"})`, "success");
+  } catch (e) {
+    toast("Project Health check failed: " + e.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Health Score";
+    }
+  }
+}
+
+function renderDashboardSnapshot(data) {
+  const health = data.health_report || {};
+  const risks = Array.isArray(data.risks) ? data.risks : [];
+  const blockers = Array.isArray(data.blockers) ? data.blockers : [];
+  const actions = Array.isArray(data.action_items) ? data.action_items : [];
+  const decisions = Array.isArray(data.documentation?.pending_decisions) ? data.documentation.pending_decisions : [];
+
+  const tierEl = document.getElementById("kpi-health-tier-note");
+  if (tierEl) {
+    const tier = health.overall_tier || "Needs attention";
+    tierEl.textContent = `${tier} • Click dimensions`;
+    tierEl.style.color = tier === "Healthy" ? "var(--success)" : tier === "Needs attention" ? "var(--warning)" : "var(--danger)";
+  }
+
+  const actionsNote = document.getElementById("kpi-actions-note");
+  if (actionsNote) {
+    const openActions = actions.filter(a => !/done|completed|closed/i.test(a.status || "")).length;
+    actionsNote.textContent = decisions.length
+      ? `${openActions} open • ${decisions.length} pending decision${decisions.length !== 1 ? "s" : ""}`
+      : `${openActions} open • ${actions.length - openActions} completed`;
+  }
+
+  const sevRank = { critical: 0, high: 1, medium: 2, low: 3 };
+  const risksEl = document.getElementById("dash-top-risks");
+  if (risksEl) {
+    if (!risks.length) {
+      risksEl.innerHTML = `<div class="dash-empty-note">No project risks extracted for this corpus.</div>`;
+    } else {
+      const topRisks = [...risks]
+        .sort((a, b) => (sevRank[(a.severity || "").toLowerCase()] ?? 4) - (sevRank[(b.severity || "").toLowerCase()] ?? 4))
+        .slice(0, 3);
+      risksEl.innerHTML = topRisks.map(rk => {
+        const sev = (rk.severity || "medium").toLowerCase();
+        const badgeCls = sev === "high" || sev === "critical" ? "badge-red" : sev === "medium" ? "badge-amber" : "badge-green";
+        return `
+          <div class="dash-item">
+            <div class="dash-item-top">
+              <div class="dash-item-title">${escHtml(rk.risk_title || "Untitled Risk")}</div>
+              <span class="badge ${badgeCls}">${escHtml((rk.severity || "medium").toUpperCase())}</span>
+            </div>
+            <div class="dash-item-meta">
+              <span>Owner: ${escHtml(rk.owner || "Not specified")}</span>
+              ${rk.source_reference ? `<span class="source-tag">${escHtml(rk.source_reference)}</span>` : ""}
+            </div>
+          </div>`;
+      }).join("");
+    }
+  }
+
+  const blockersEl = document.getElementById("dash-top-blockers");
+  if (blockersEl) {
+    const openBlockers = blockers.filter(b => !/resolved|closed/i.test(b.status || ""));
+    if (!openBlockers.length) {
+      blockersEl.innerHTML = `<div class="dash-empty-note">No active blockers detected.</div>`;
+    } else {
+      const topBlockers = [...openBlockers]
+        .sort((a, b) => (sevRank[(a.severity || "").toLowerCase()] ?? 4) - (sevRank[(b.severity || "").toLowerCase()] ?? 4))
+        .slice(0, 3);
+      blockersEl.innerHTML = topBlockers.map(bl => {
+        const sev = (bl.severity || "medium").toLowerCase();
+        const badgeCls = sev === "critical" || sev === "high" ? "badge-red" : sev === "medium" ? "badge-amber" : "badge-blue";
+        const ageLabel = bl.age_days != null ? `${bl.age_days}d open` : "";
+        return `
+          <div class="dash-item">
+            <div class="dash-item-top">
+              <div class="dash-item-title">${escHtml(bl.title || "Untitled Blocker")}</div>
+              <span class="badge ${badgeCls}">${escHtml((bl.severity || "medium").toUpperCase())}</span>
+            </div>
+            <div class="dash-item-meta">
+              <span>Owner: ${escHtml(bl.assigned_owner || "Not specified")}</span>
+              ${ageLabel ? `<span class="badge badge-gray">${escHtml(ageLabel)}</span>` : ""}
+              ${bl.source_reference ? `<span class="source-tag">${escHtml(bl.source_reference)}</span>` : ""}
+            </div>
+          </div>`;
+      }).join("");
+    }
+  }
+
+  const actionsEl = document.getElementById("dash-top-actions");
+  if (actionsEl) {
+    const previewRows = [
+      ...actions.slice(0, 2).map(a => ({
+        title: a.task_description || "Action Item",
+        meta: `Owner: ${a.assignee || "Not specified"} • Due: ${a.due_date || "Not specified"}`,
+        tag: a.status || "Pending",
+        badgeCls: /done|completed/i.test(a.status || "") ? "badge-green" : "badge-blue",
+      })),
+      ...decisions.slice(0, 2).map(d => ({
+        title: `Decision: ${d.decision_needed || "Pending decision"}`,
+        meta: `Decider: ${d.decision_maker || "Not specified"}`,
+        tag: d.status || "Pending",
+        badgeCls: "badge-amber",
+      })),
+    ].slice(0, 3);
+
+    if (!previewRows.length) {
+      actionsEl.innerHTML = `<div class="dash-empty-note">No action items or pending decisions found.</div>`;
+    } else {
+      actionsEl.innerHTML = previewRows.map(item => `
+        <div class="dash-item">
+          <div class="dash-item-top">
+            <div class="dash-item-title">${escHtml(item.title)}</div>
+            <span class="badge ${item.badgeCls}">${escHtml(item.tag)}</span>
+          </div>
+          <div class="dash-item-meta"><span>${escHtml(item.meta)}</span></div>
+        </div>`).join("");
+    }
+  }
+}
+
 // ═══════════════════════════════════════════════════
 //  TOAST NOTIFICATIONS
 // ═══════════════════════════════════════════════════
@@ -161,7 +345,7 @@ async function loadDocuments() {
                   <td><span style="font-weight:600">${d.chunks_count}</span> chunks</td>
                   <td style="color:var(--text-muted)">${(d.total_chars / 1000).toFixed(1)} KB</td>
                   <td style="text-align:right;white-space:nowrap">
-                    <button class="btn btn-primary btn-sm" onclick="analyzeSingleDoc('${escHtml(d.document_id)}')" style="margin-right:6px">Analyze</button>
+                    <button class="btn btn-primary btn-sm" onclick="focusAndAnalyzeDoc('${escHtml(d.document_id)}')" style="margin-right:6px">Analyze</button>
                     <button class="btn btn-danger btn-sm" onclick="deleteDoc('${escHtml(d.document_id)}')">Remove</button>
                   </td>
                 </tr>`).join("")}
@@ -293,19 +477,37 @@ async function clearAllDocs() {
 
 function resetViewsToEmpty() {
   renderEngineBanner(null, null);
-  setText("home-project-title", "No Analysis Run Yet");
-  setText("home-project-desc", "Upload project documents or load sample data, then run analysis to refresh insights grounded in your files.");
   setText("home-source-file", "Not specified");
   setText("home-doc-type", "Awaiting analysis");
   setText("home-intel-status", "Ready");
   // Reset KPI cards
   setText("kpi-health", "—");
   setText("kpi-grade", "Analysis pending");
+  setText("kpi-health-tier-note", "Click to inspect dimensions");
+  const tierEl = document.getElementById("kpi-health-tier-note");
+  if (tierEl) tierEl.style.color = "";
+  const healthRing = document.getElementById("kpi-health-ring");
+  if (healthRing) {
+    healthRing.style.setProperty("--score-angle", "0deg");
+    healthRing.style.setProperty("--score-color", "#4da6ff");
+  }
   setText("kpi-risks", "—");
   setText("kpi-high-risks", "0 high severity");
   setText("kpi-blockers", "—");
   setText("kpi-crit-blockers", "0 critical");
   setText("kpi-actions", "—");
+  setText("kpi-actions-note", "Extracted from artifacts");
+
+  const dashRisks = document.getElementById("dash-top-risks");
+  if (dashRisks) dashRisks.innerHTML = `<div class="dash-empty-note">Run analysis to view prioritized project risks.</div>`;
+  const dashBlockers = document.getElementById("dash-top-blockers");
+  if (dashBlockers) dashBlockers.innerHTML = `<div class="dash-empty-note">Run analysis to view open delivery blockers.</div>`;
+  const dashActions = document.getElementById("dash-top-actions");
+  if (dashActions) dashActions.innerHTML = `<div class="dash-empty-note">Run analysis to view pending actions and decisions.</div>`;
+  const dimDetail = document.getElementById("health-dimension-detail");
+  if (dimDetail) dimDetail.innerHTML = "";
+  const execSum = document.getElementById("exec-summary");
+  if (execSum) execSum.innerHTML = `<div style="color:var(--text-muted);font-size:13px">Executive summary will populate once analysis completes.</div>`;
 
   // Reset panels
   const dimBars = document.getElementById("dim-bars");
@@ -635,27 +837,29 @@ function renderAnalysis(data) {
 function renderHomeProjectDetails(data) {
   const scope = data.scope_report || {};
   const risks = data.risks || [];
-  const pTitle = document.getElementById("home-project-title");
-  const pDesc = document.getElementById("home-project-desc");
   const sFile = document.getElementById("home-source-file");
   const dType = document.getElementById("home-doc-type");
   const iStat = document.getElementById("home-intel-status");
   const engine = data.engine_used || data.agent_summary?.active_llm || "Local Heuristic Engine";
   const llmError = data.llm_error || data.agent_summary?.llm_error;
 
-  if (pTitle && scope.project_title) {
-    pTitle.textContent = scope.project_title;
-  }
-  if (pDesc && scope.project_objective) {
-    pDesc.textContent = scope.project_objective;
-  }
+  const corpus = data.corpus || {};
+  const sourceNames = Array.isArray(corpus.source_names) ? corpus.source_names.filter(Boolean) : [];
+  const docCount = Array.isArray(corpus.document_ids) ? corpus.document_ids.length : sourceNames.length;
   if (sFile) {
-    const src = risks[0]?.source_reference || scope.in_scope_items?.[0]?.source_reference || "Not specified";
+    const src = sourceNames.length
+      ? (sourceNames.length <= 2 ? sourceNames.join(", ") : `${sourceNames.slice(0, 2).join(", ")} +${sourceNames.length - 2} more`)
+      : (risks[0]?.source_reference || scope.in_scope_items?.[0]?.source_reference || "Not specified");
     sFile.textContent = src;
+    if (sourceNames.length) sFile.title = sourceNames.join("\n");
   }
   if (dType) {
-    dType.textContent = "Parsed & Vector Indexed";
+    const ts = corpus.analyzed_at ? new Date(corpus.analyzed_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    dType.textContent = docCount
+      ? `${docCount} Document${docCount !== 1 ? "s" : ""} Indexed${ts ? ` • ${ts}` : ""}`
+      : "Parsed & Vector Indexed";
   }
+  renderDashboardSnapshot(data);
   if (iStat) {
     iStat.textContent = llmError ? `Fallback: ${engine}` : `Engine: ${engine}`;
     iStat.style.color = llmError ? "var(--warning)" : "var(--success)";
@@ -803,12 +1007,26 @@ function renderHealthDimensions(h) {
     card.classList.add("active");
     if (!detail) return;
     const findings = (dim.findings || []).map(finding => escHtml(finding));
+    const weightPct = dim.weight_pct ?? (dim.weight != null ? Math.round(dim.weight * 100) : null);
+    const weightedPts = dim.weighted_contribution ?? (dim.weight != null ? Number((dim.score || 0) * dim.weight).toFixed(1) : null);
+    const qualStatus = dim.qualitative_status || "";
+    const cascades = Array.isArray(dim.dependency_cascades) ? dim.dependency_cascades : [];
+    const blockerMeta = (dim.open_count != null)
+      ? `<span class="badge badge-gray">${dim.open_count} open (${dim.critical_count || 0} critical)</span>` + (dim.age_summary ? `<span class="badge badge-gray">${escHtml(dim.age_summary)}</span>` : "")
+      : "";
     detail.innerHTML = `
-      <div style="display:flex;justify-content:space-between;gap:10px;margin-bottom:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:4px">
         <strong style="color:var(--text)">${escHtml(dim.dimension || dim.category_name)}</strong>
         <span class="badge ${dim.score >= 80 ? "badge-green" : dim.score >= 60 ? "badge-amber" : "badge-red"}">${Number(dim.score || 0).toFixed(dim.score % 1 ? 1 : 0)} / 100</span>
       </div>
+      <div class="dim-meta-row">
+        ${qualStatus ? `<span class="badge ${/clear|healthy/i.test(qualStatus) ? "badge-green" : /watch|attention/i.test(qualStatus) ? "badge-amber" : "badge-red"}">${escHtml(qualStatus)}</span>` : ""}
+        ${weightPct != null ? `<span class="badge badge-blue">Weight ${weightPct}% &rarr; +${weightedPts} pts</span>` : ""}
+        ${blockerMeta}
+      </div>
+      ${dim.explanation ? `<div style="margin-bottom:6px;color:var(--text-muted)">${escHtml(dim.explanation)}</div>` : ""}
       ${findings.length ? `<div>${findings.join("<br>")}</div>` : ""}
+      ${cascades.length ? `<div style="margin-top:6px;color:var(--warning)"><strong>Dependency Cascade:</strong> ${escHtml(cascades.join(" | "))}</div>` : ""}
       ${dim.improvement_advice ? `<div style="margin-top:7px;color:var(--text)"><strong>Recommended action:</strong> ${escHtml(dim.improvement_advice)}</div>` : ""}`;
   };
 
@@ -865,10 +1083,18 @@ function renderForecast(f) {
 function renderExecSummary(h) {
   const el = document.getElementById("exec-summary");
   if (!el || !h) return;
+  const actions = Array.isArray(h.recommended_immediate_actions) ? h.recommended_immediate_actions.filter(Boolean) : [];
   el.innerHTML = `
     <div style="font-size:13.5px;color:var(--text);line-height:1.7;margin-bottom:14px">
       ${escHtml(h.executive_summary || "Executive summary unavailable.")}
     </div>
+    ${actions.length ? `
+      <div class="health-actions-strip">
+        <div class="health-actions-title">Recommended Immediate Actions</div>
+        <ul class="health-actions-list">
+          ${actions.map((act, idx) => `<li><span class="health-action-idx">${idx + 1}</span><span>${escHtml(act)}</span></li>`).join("")}
+        </ul>
+      </div>` : ""}
     <div class="g2" style="margin-top:10px">
       ${(h.top_positives || []).length ? `
         <div style="background:var(--surface2);padding:12px 14px;border-radius:4px;border-left:3px solid var(--success)">
@@ -1980,49 +2206,152 @@ function exportDocumentationArtifact(artifact, format) {
 // ═══════════════════════════════════════════════════
 //  SETTINGS & API KEY CONFIGURATION
 // ═══════════════════════════════════════════════════
-function openSettings() {
+async function openSettings() {
   const m = document.getElementById("settings-modal");
   if (m) m.classList.add("open");
+  const statusEl = document.getElementById("key-status");
+  if (statusEl) statusEl.innerHTML = "";
+  try {
+    const r = await fetch("/api/export/status");
+    if (!r.ok) return;
+    const d = await r.json();
+    const gBadge = document.getElementById("badge-gemini-state");
+    const oBadge = document.getElementById("badge-openai-state");
+    const modelSel = document.getElementById("select-gemini-model");
+    if (gBadge) {
+      gBadge.className = `badge ${d.gemini_configured ? "badge-green" : "badge-gray"}`;
+      gBadge.textContent = d.gemini_configured ? "Configured" : "Not Set";
+    }
+    if (oBadge) {
+      oBadge.className = `badge ${d.openai_configured ? "badge-green" : "badge-gray"}`;
+      oBadge.textContent = d.openai_configured ? "Configured" : "Not Set";
+    }
+    if (modelSel && d.gemini_model) {
+      if (!Array.from(modelSel.options).some(opt => opt.value === d.gemini_model)) {
+        const opt = document.createElement("option");
+        opt.value = d.gemini_model;
+        opt.textContent = d.gemini_model;
+        modelSel.appendChild(opt);
+      }
+      modelSel.value = d.gemini_model;
+    }
+  } catch (e) {
+    console.error("openSettings status load failed:", e);
+  }
 }
 function closeSettings() {
   const m = document.getElementById("settings-modal");
   if (m) m.classList.remove("open");
 }
 
+async function clearProviderKey(provider) {
+  const statusEl = document.getElementById("key-status");
+  try {
+    const payload = provider === "gemini"
+      ? { clear_gemini: true, persist_env: Boolean(document.getElementById("chk-persist-env")?.checked) }
+      : { clear_openai: true, persist_env: Boolean(document.getElementById("chk-persist-env")?.checked) };
+    const r = await fetch("/api/export/settings/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (provider === "gemini") {
+      const inp = document.getElementById("input-gemini-key");
+      if (inp) inp.value = "";
+    } else {
+      const inp = document.getElementById("input-openai-key");
+      if (inp) inp.value = "";
+    }
+    await openSettings();
+    loadStatus();
+    if (statusEl) {
+      statusEl.innerHTML = `<div style="padding:8px 10px;border-radius:4px;background:var(--surface2);color:var(--text-muted)">Cleared ${escHtml(provider.toUpperCase())} key. Active: <strong>${escHtml(d.active_provider)}</strong></div>`;
+    }
+    toast(`${provider.toUpperCase()} key cleared`, "info");
+  } catch (e) {
+    toast("Failed to clear key: " + e.message, "error");
+  }
+}
+
 async function saveKeys() {
   const gk = document.getElementById("input-gemini-key")?.value?.trim();
   const ok = document.getElementById("input-openai-key")?.value?.trim();
+  const gm = document.getElementById("select-gemini-model")?.value?.trim();
+  const persistEnv = Boolean(document.getElementById("chk-persist-env")?.checked);
   const statusEl = document.getElementById("key-status");
+  const btn = document.getElementById("btn-save-keys");
 
-  if (!gk && !ok) {
+  if (ok && !ok.startsWith("sk-")) {
     if (statusEl) {
-      statusEl.textContent = "Please enter at least one API key.";
-      statusEl.style.color = "var(--danger)";
+      statusEl.innerHTML = `<div style="padding:8px 10px;border-radius:4px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:#fecaca">Invalid OpenAI key format: OpenAI secret keys must start with <code>sk-</code> (detected <code>${escHtml(ok.slice(0, 6))}...</code>). Check platform.openai.com/api-keys or click Clear on OpenAI.</div>`;
     }
     return;
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = "Verifying..."; }
+  if (statusEl) {
+    statusEl.innerHTML = `<div style="color:var(--text-muted)">Testing provider connectivity...</div>`;
   }
 
   try {
     const r = await fetch("/api/export/settings/keys", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ gemini_api_key: gk || null, openai_api_key: ok || null }),
+      body: JSON.stringify({
+        gemini_api_key: gk || null,
+        openai_api_key: ok || null,
+        gemini_model: gm || null,
+        test_connection: true,
+        persist_env: persistEnv,
+      }),
     });
     const d = await r.json();
-    if (d.status === "success") {
-      if (statusEl) {
-        statusEl.textContent = `Provider active: ${d.active_provider}`;
-        statusEl.style.color = "var(--success)";
-      }
-      toast(`Keys configured. Active: ${d.active_provider}`, "success");
-      loadStatus();
-      setTimeout(closeSettings, 1000);
+    const ver = d.verification || {};
+    const rows = [];
+    if (ver.gemini && ver.gemini.configured) {
+      rows.push(`<div style="color:${ver.gemini.ok ? "var(--success)" : "var(--danger)"};margin-bottom:4px"><strong>Gemini:</strong> ${escHtml(ver.gemini.message)}</div>`);
+    }
+    if (ver.openai && ver.openai.configured) {
+      rows.push(`<div style="color:${ver.openai.ok ? "var(--success)" : "var(--warning)"};margin-bottom:4px"><strong>OpenAI:</strong> ${escHtml(ver.openai.message)}</div>`);
+    }
+    if (statusEl) {
+      statusEl.innerHTML = `
+        <div style="padding:10px;border-radius:4px;background:var(--surface2);border:1px solid var(--border)">
+          <div style="margin-bottom:6px;color:var(--text)">Active Provider: <strong>${escHtml(d.active_provider)}</strong></div>
+          ${rows.join("") || '<div style="color:var(--text-muted)">No API keys configured (using Local Heuristic Engine).</div>'}
+        </div>`;
+    }
+    const gBadge = document.getElementById("badge-gemini-state");
+    const oBadge = document.getElementById("badge-openai-state");
+    const modelSel = document.getElementById("select-gemini-model");
+    if (modelSel && d.gemini_model) modelSel.value = d.gemini_model;
+    if (gBadge) {
+      gBadge.className = `badge ${d.gemini_configured ? "badge-green" : "badge-gray"}`;
+      gBadge.textContent = d.gemini_configured ? "Configured" : "Not Set";
+    }
+    if (oBadge) {
+      oBadge.className = `badge ${d.openai_configured ? "badge-green" : "badge-gray"}`;
+      oBadge.textContent = d.openai_configured ? "Configured" : "Not Set";
+    }
+    loadStatus();
+
+    const anyFailed = (ver.gemini?.configured && !ver.gemini?.ok) || (ver.openai?.configured && !ver.openai?.ok);
+    const anyWorked = ver.gemini?.ok || ver.openai?.ok;
+    if (anyWorked && !anyFailed) {
+      toast(`Verified & active: ${d.active_provider}`, "success");
+      setTimeout(closeSettings, 1200);
+    } else if (anyWorked) {
+      toast(`Active: ${d.active_provider} (check warning in Settings)`, "info");
+    } else {
+      toast("API verification failed — see Settings details", "error");
     }
   } catch (e) {
     if (statusEl) {
-      statusEl.textContent = "Failed to update keys: " + e.message;
-      statusEl.style.color = "var(--danger)";
+      statusEl.innerHTML = `<div style="color:var(--danger)">Failed to update keys: ${escHtml(e.message)}</div>`;
     }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Save & Verify Keys"; }
   }
 }
 
@@ -2041,9 +2370,11 @@ function initButtons() {
   safeOn("btn-refresh-dashboard", "click", loadLatestAnalysis);
 
   // Settings modal
-  safeOn("btn-close-settings",  "click", closeSettings);
-  safeOn("btn-close-settings2", "click", closeSettings);
-  safeOn("btn-save-keys",       "click", saveKeys);
+  safeOn("btn-close-settings",   "click", closeSettings);
+  safeOn("btn-close-settings2",  "click", closeSettings);
+  safeOn("btn-save-keys",        "click", saveKeys);
+  safeOn("btn-clear-gemini-key", "click", () => clearProviderKey("gemini"));
+  safeOn("btn-clear-openai-key", "click", () => clearProviderKey("openai"));
 
   // Agents page
   safeOn("btn-agents-run",      "click", () => runPipeline());

@@ -1,0 +1,161 @@
+{
+  "user_stories": [
+    {
+      "id": "US-01",
+      "title": "Interactive Project Dashboard (User)",
+      "as_a": "User",
+      "i_want_to": "use the dashboard capability described in 'An explainable dashboard presents detected events, candidate root causes, supporting KPI p'",
+      "so_that": "Suggested: support dashboard workflows reliably for User",
+      "acceptance_criteria": [
+        "Given valid configuration for dashboard, When User interacts with the workflow, Then the operation completes and updates status."
+      ],
+      "priority": "Not specified",
+      "estimated_story_points": null,
+      "epic_tag": "Interactive Project Dashboard",
+      "status": "Draft",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "An explainable dashboard presents detected events, candidate root causes, supporting KPI paths, affected cells, prediction trends and diagnostic reports",
+      "review_status": "draft"
+    },
+    {
+      "id": "US-02",
+      "title": "Notifications & Alerts (User)",
+      "as_a": "User",
+      "i_want_to": "use the notification capability described in 'Dashboard, alerts and reports: Visualize network health and incidents, and generate downlo'",
+      "so_that": "Suggested: support notification workflows reliably for User",
+      "acceptance_criteria": [
+        "Given valid configuration for notification, When User interacts with the workflow, Then the operation completes and updates status."
+      ],
+      "priority": "Not specified",
+      "estimated_story_points": null,
+      "epic_tag": "Notifications & Alerts",
+      "status": "Draft",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "Dashboard, alerts and reports: Visualize network health and incidents, and generate downloadable diagnostic summaries.",
+      "review_status": "draft"
+    },
+    {
+      "id": "US-03",
+      "title": "Authentication & Login Access (User)",
+      "as_a": "User",
+      "i_want_to": "use the login capability described in 'Correlation-based KPI dependency methods may confuse association with causation and can mi'",
+      "so_that": "Suggested: support login workflows reliably for User",
+      "acceptance_criteria": [
+        "Given valid configuration for login, When User interacts with the workflow, Then the operation completes and updates status."
+      ],
+      "priority": "Not specified",
+      "estimated_story_points": null,
+      "epic_tag": "Authentication & Login Access",
+      "status": "Draft",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "Correlation-based KPI dependency methods may confuse association with causation and can miss temporal direction.",
+      "review_status": "draft"
+    },
+    {
+      "id": "US-04",
+      "title": "describe these as likely or candidate causes rather than proven c",
+      "as_a": "User",
+      "i_want_to": "describe these as likely or candidate causes rather than proven causes unless independent ground-truth or intervention evidence supports a stronger conclusion",
+      "so_that": "Suggested: satisfy documented requirement from Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "acceptance_criteria": [
+        "Given documented criteria in Cellular_RAN_Causal_Graph_Project_Proposal (1).docx, When User uses 'describe these as likely or candidate causes rathe', Then expected behavior succeeds."
+      ],
+      "priority": "Not specified",
+      "estimated_story_points": null,
+      "epic_tag": "Core Requirements",
+      "status": "Draft",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "The system must describe these as likely or candidate causes rather than proven causes unless independent ground-truth or intervention evidence supports a stronger conclusion.",
+      "review_status": "draft"
+    },
+    {
+      "id": "US-05",
+      "title": "Cross-cell impact: incorporate known cell-neighbour topology and ",
+      "as_a": "User",
+      "i_want_to": "Cross-cell impact: incorporate known cell-neighbour topology and graph-learning methods where the dataset supports them",
+      "so_that": "Suggested: satisfy documented requirement from Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "acceptance_criteria": [
+        "Given documented criteria in Cellular_RAN_Causal_Graph_Project_Proposal (1).docx, When User uses 'Cross-cell impact: incorporate known cell-neighbou', Then expected behavior succeeds."
+      ],
+      "priority": "Not specified",
+      "estimated_story_points": null,
+      "epic_tag": "Core Requirements",
+      "status": "Draft",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "Cross-cell impact: incorporate known cell-neighbour topology and graph-learning methods where the dataset supports them.",
+      "review_status": "draft"
+    },
+    {
+      "id": "US-06",
+      "title": "Supports proactive monitoring through KPI forecasting and early-w",
+      "as_a": "User",
+      "i_want_to": "Supports proactive monitoring through KPI forecasting and early-warning indicators",
+      "so_that": "Suggested: satisfy documented requirement from Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "acceptance_criteria": [
+        "Given documented criteria in Cellular_RAN_Causal_Graph_Project_Proposal (1).docx, When User uses 'Supports proactive monitoring through KPI forecast', Then expected behavior succeeds."
+      ],
+      "priority": "Not specified",
+      "estimated_story_points": null,
+      "epic_tag": "Core Requirements",
+      "status": "Draft",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "Supports proactive monitoring through KPI forecasting and early-warning indicators.",
+      "review_status": "draft"
+    },
+    {
+      "id": "US-07",
+      "title": "Graph deep learning | PyTorch Geometric; GCN/GAT (if data support",
+      "as_a": "User",
+      "i_want_to": "Graph deep learning | PyTorch Geometric; GCN/GAT (if data supports) | Learn from cell topology and possible cross-cell relationships",
+      "so_that": "Suggested: satisfy documented requirement from Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "acceptance_criteria": [
+        "Given documented criteria in Cellular_RAN_Causal_Graph_Project_Proposal (1).docx, When User uses 'Graph deep learning | PyTorch Geometric; GCN/GAT (', Then expected behavior succeeds."
+      ],
+      "priority": "Not specified",
+      "estimated_story_points": null,
+      "epic_tag": "Core Requirements",
+      "status": "Draft",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "Graph deep learning | PyTorch Geometric; GCN/GAT (if data supports) | Learn from cell topology and possible cross-cell relationships.",
+      "review_status": "draft"
+    }
+  ],
+  "risk_register": [
+    {
+      "id": "RSK-01",
+      "risk_title": "Api / Dependency delay delay may impact downstream integration",
+      "description": "The system will be evaluated using suitable labelled and real-world telecom datasets, with controlled fault injection where ground-truth root-cause labels are unavailable.",
+      "cause": "The system will be evaluated using suitable labelled and real-world telecom datasets, with controlled fault injection where ground-truth root-cause labels are unavailable.",
+      "category": "dependency",
+      "probability": "Not specified",
+      "impact": "Suggested: High",
+      "severity_score": 16,
+      "early_warning_signs": [
+        "The system will be evaluated using suitable labelled and real-world telecom datasets, with controlled fault injection where ground-truth root-cause labels are unavailable."
+      ],
+      "mitigation_strategy": "Suggested: Track dependency delivery milestone and decouple downstream integration with interface contracts/mocks.",
+      "contingency_plan": null,
+      "owner": "Not specified",
+      "status": "identified",
+      "source_reference": "Cellular_RAN_Causal_Graph_Project_Proposal (1).docx",
+      "supporting_sentence": "The system will be evaluated using suitable labelled and real-world telecom datasets, with controlled fault injection where ground-truth root-cause labels are unavailable.",
+      "review_status": "draft",
+      "likelihood_score": null,
+      "impact_score": 3,
+      "risk_score": null,
+      "risk_band": "Not specified"
+    }
+  ],
+  "blockers": [],
+  "action_items": [],
+  "pending_decisions": [],
+  "missing_documentation_gaps": [
+    "Suggested: Formal Test Plan / QA verification cases not found in uploaded documents."
+  ],
+  "selected_document_ids": [
+    "doc_3e60a6cc"
+  ],
+  "message": null,
+  "engine_used": "Local Heuristic Engine",
+  "llm_error": null
+}

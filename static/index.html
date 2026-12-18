@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI Project Intelligence &amp; Risk Advisor</title>
-  <link rel="stylesheet" href="/static/styles.css?v=m7">
+  <link rel="stylesheet" href="/static/styles.css?v=m9">
 </head>
 <body>
 
@@ -115,20 +115,14 @@
             <option value="">Analysis History</option>
           </select>
           <button class="btn btn-outline btn-sm" id="btn-refresh-dashboard">Refresh</button>
+          <button class="btn btn-outline btn-sm" id="btn-health-check" onclick="refreshProjectHealth(true)" title="Compute and inspect multidimensional project health score">Health Score</button>
           <button class="btn btn-primary btn-sm" onclick="runPipeline()">Run Full Analysis</button>
         </div>
       </div>
 
-      <!-- Active Initiative & Document Details Banner -->
+      <!-- Document Details Banner -->
       <div class="card" style="margin-bottom:18px;border-left:4px solid var(--primary);background:linear-gradient(90deg, rgba(0,102,204,0.08) 0%, var(--surface) 100%)">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">
-          <div>
-            <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:var(--primary-lt);text-transform:uppercase;margin-bottom:4px">Active Project Initiative</div>
-            <div id="home-project-title" style="font-size:16px;font-weight:700;color:var(--text);margin-bottom:6px">No Analysis Run Yet</div>
-            <div id="home-project-desc" style="font-size:12.5px;color:var(--text-muted);max-width:850px;line-height:1.6">
-              Upload your project documents or load sample data, then click Run Analysis to populate insights grounded strictly in your files.
-            </div>
-          </div>
+        <div style="display:flex;justify-content:flex-start;align-items:flex-start;flex-wrap:wrap;gap:12px">
           <div style="display:flex;gap:16px;align-items:center;padding:8px 14px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius)">
             <div>
               <div style="font-size:10.5px;color:var(--text-dim);text-transform:uppercase;font-weight:600">Source Document</div>
@@ -150,7 +144,7 @@
 
       <!-- KPI Summary Cards -->
       <div class="g4" style="margin-bottom:18px">
-        <div class="stat blue">
+        <div class="stat blue stat-clickable" onclick="focusHealthDimensions()" role="button" tabindex="0" title="Inspect Project Health dimensions and weighting">
           <div class="stat-lbl">Overall Project Health</div>
           <div class="health-score-layout">
             <div class="health-score-ring" id="kpi-health-ring">
@@ -158,23 +152,29 @@
                 <div class="stat-val" id="kpi-health">—</div>
               </div>
             </div>
-            <div class="stat-note" id="kpi-grade">Analysis pending</div>
+            <div>
+              <div class="stat-note" id="kpi-grade">Analysis pending</div>
+              <div class="stat-link-hint" id="kpi-health-tier-note">Click to inspect dimensions</div>
+            </div>
           </div>
         </div>
-        <div class="stat red">
+        <div class="stat red stat-clickable" onclick="navigateTo('page-risks')" role="button" tabindex="0" title="Open Risk Register and Delivery Forecasting">
           <div class="stat-lbl">Identified Risks</div>
           <div class="stat-val" id="kpi-risks" style="color:var(--danger)">—</div>
           <div class="stat-note" id="kpi-high-risks">0 high severity</div>
+          <div class="stat-link-hint">Open Risk &amp; Forecasting &rarr;</div>
         </div>
-        <div class="stat amber">
+        <div class="stat amber stat-clickable" onclick="navigateTo('page-blockers')" role="button" tabindex="0" title="Open Active Blockers and Action Items">
           <div class="stat-lbl">Active Blockers</div>
           <div class="stat-val" id="kpi-blockers" style="color:var(--warning)">—</div>
           <div class="stat-note" id="kpi-crit-blockers">0 critical</div>
+          <div class="stat-link-hint">Open Blockers &rarr;</div>
         </div>
-        <div class="stat green">
+        <div class="stat green stat-clickable" onclick="openActionsFromDashboard()" role="button" tabindex="0" title="Review Extracted Action Items and Decisions">
           <div class="stat-lbl">Extracted Action Items</div>
           <div class="stat-val" id="kpi-actions" style="color:var(--success)">—</div>
-          <div class="stat-note">Extracted from artifacts</div>
+          <div class="stat-note" id="kpi-actions-note">Extracted from artifacts</div>
+          <div class="stat-link-hint">Review Actions &rarr;</div>
         </div>
       </div>
 
@@ -214,6 +214,36 @@
       </div>
 
       <!-- Executive Narrative Summary -->
+      <div class="g3 dash-snapshot-grid" id="dashboard-snapshot-grid" style="margin-top:16px">
+        <div class="card card-sm">
+          <div class="dash-card-hdr">
+            <div class="card-label" style="margin-bottom:0">Top Identified Risks</div>
+            <button class="btn btn-ghost btn-sm" onclick="navigateTo('page-risks')">View all &rarr;</button>
+          </div>
+          <div id="dash-top-risks" class="dash-snapshot-list">
+            <div class="dash-empty-note">Run analysis to view prioritized project risks.</div>
+          </div>
+        </div>
+        <div class="card card-sm">
+          <div class="dash-card-hdr">
+            <div class="card-label" style="margin-bottom:0">Active Blockers</div>
+            <button class="btn btn-ghost btn-sm" onclick="navigateTo('page-blockers')">View all &rarr;</button>
+          </div>
+          <div id="dash-top-blockers" class="dash-snapshot-list">
+            <div class="dash-empty-note">Run analysis to view open delivery blockers.</div>
+          </div>
+        </div>
+        <div class="card card-sm">
+          <div class="dash-card-hdr">
+            <div class="card-label" style="margin-bottom:0">Action Items &amp; Decisions</div>
+            <button class="btn btn-ghost btn-sm" onclick="openActionsFromDashboard()">Review &rarr;</button>
+          </div>
+          <div id="dash-top-actions" class="dash-snapshot-list">
+            <div class="dash-empty-note">Run analysis to view pending actions and decisions.</div>
+          </div>
+        </div>
+      </div>
+
       <div class="card" style="margin-top:16px">
         <div class="card-label">Executive Intelligence Summary</div>
         <div id="exec-summary" style="color:var(--text-muted);font-size:13px;line-height:1.6">
@@ -688,29 +718,50 @@
     </div>
 
     <div class="form-row">
-      <label>Google Gemini API Key</label>
-      <input type="password" id="input-gemini-key" placeholder="AIzaSy...">
-      <div class="form-hint">Provides high-performance reasoning for agents and grounded RAG synthesis.</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+        <label style="margin-bottom:0">Google Gemini API Key <span id="badge-gemini-state" class="badge badge-gray" style="margin-left:6px">Checking...</span></label>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-gemini-key" style="padding:2px 8px;font-size:11px;color:var(--danger)">Clear</button>
+      </div>
+      <input type="password" id="input-gemini-key" placeholder="AIzaSy... (leave blank to keep current)">
+      <div class="form-hint">Primary LLM for multi-agent analysis and grounded RAG synthesis.</div>
     </div>
 
     <div class="form-row">
-      <label>OpenAI API Key (Optional)</label>
-      <input type="password" id="input-openai-key" placeholder="sk-...">
-      <div class="form-hint">Used as secondary LLM fallback provider if configured.</div>
+      <label for="select-gemini-model">Gemini Model</label>
+      <select id="select-gemini-model" style="width:100%">
+        <option value="gemini-3.8-flash">gemini-3.8-flash (Default, auto-fallback on 503)</option>
+        <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended stable)</option>
+        <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Fast &amp; lightweight)</option>
+      </select>
+      <div class="form-hint">If the selected model hits temporary 503 high demand, the backend automatically falls back to Gemini 2.5 Flash.</div>
     </div>
 
-    <div style="display:flex;gap:10px;margin-top:18px">
-      <button class="btn btn-primary" id="btn-save-keys" style="flex:1">Save &amp; Apply</button>
+    <div class="form-row">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+        <label style="margin-bottom:0">OpenAI API Key (Optional) <span id="badge-openai-state" class="badge badge-gray" style="margin-left:6px">Checking...</span></label>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-openai-key" style="padding:2px 8px;font-size:11px;color:var(--danger)">Clear</button>
+      </div>
+      <input type="password" id="input-openai-key" placeholder="sk-... or sk-proj-... (leave blank to keep current)">
+      <div class="form-hint">Must be a valid OpenAI secret key starting with <code>sk-</code>. Used as secondary fallback if Gemini is unavailable.</div>
+    </div>
+
+    <label style="display:flex;align-items:center;gap:8px;font-weight:400;margin-bottom:14px;cursor:pointer;color:var(--text-muted)">
+      <input type="checkbox" id="chk-persist-env" checked>
+      <span>Save keys locally to gitignored <code>.env</code> across server restarts</span>
+    </label>
+
+    <div style="display:flex;gap:10px;margin-top:14px">
+      <button class="btn btn-primary" id="btn-save-keys" style="flex:1">Save &amp; Verify Keys</button>
       <button class="btn btn-outline" id="btn-close-settings2">Cancel</button>
     </div>
 
-    <div id="key-status" style="margin-top:12px;font-size:12px;text-align:center"></div>
+    <div id="key-status" style="margin-top:12px;font-size:12px;text-align:left;line-height:1.5"></div>
   </div>
 </div>
 
 <!-- TOAST CONTAINER -->
 <div id="toasts"></div>
 
-<script src="/static/app.js?v=m17"></script>
+<script src="/static/app.js?v=m19"></script>
 </body>
 </html>

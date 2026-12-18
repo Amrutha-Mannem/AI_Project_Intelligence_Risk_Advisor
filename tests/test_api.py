@@ -392,3 +392,108 @@ def test_llm_config_and_error_reporting():
         routes_export.llm_provider.gemini_client = orig_client
         routes_export.llm_provider.openai_key = orig_openai
         client.delete(f"/api/ingest/documents/{doc_id}")
+
+
+def test_health_score_and_dashboard_widgets():
+    root_resp = client.get("/")
+    assert root_resp.status_code == 200
+    assert "btn-health-check" in root_resp.text
+    assert "dashboard-snapshot-grid" in root_resp.text
+    assert "dash-top-risks" in root_resp.text
+    assert "dash-top-blockers" in root_resp.text
+    assert "dash-top-actions" in root_resp.text
+
+    up = client.post(
+        "/api/ingest/upload",
+        files=[
+            ("files", ("health_doc_a.txt", b"The Auth API is delayed by 5 days and blocks QA release testing.", "text/plain")),
+            ("files", ("health_doc_b.txt", b"Sprint goal: deliver notification dashboard and risk export.", "text/plain")),
+        ],
+    )
+    assert up.status_code == 200
+    doc_ids = [item["document_id"] for item in up.json() if item["status"] == "success"]
+    assert len(doc_ids) == 2
+
+    try:
+        single_resp = client.get(f"/api/health/score?document_ids={doc_ids[0]}")
+        assert single_resp.status_code == 200
+        single_data = single_resp.json()
+        assert single_data["corpus"]["document_ids"] == [doc_ids[0]]
+        assert len(single_data["dimension_breakdown"]) == 5
+        for dim in single_data["dimension_breakdown"]:
+            assert "weight" in dim
+            assert "weighted_contribution" in dim
+            assert dim["improvement_advice"]
+        assert len(single_data["recommended_immediate_actions"]) > 0
+
+        # Requesting all documents afterwards must recompute rather than returning stale single-doc cache
+        all_resp = client.get("/api/health/score")
+        assert all_resp.status_code == 200
+        all_data = all_resp.json()
+        assert set(doc_ids).issubset(set(all_data["corpus"]["document_ids"]))
+    finally:
+        for did in doc_ids:
+            client.delete(f"/api/ingest/documents/{did}")
+
+
+def test_gemini_503_fallback_and_key_verification():
+    class _Resp:
+        def __init__(self, text):
+            self.text = text
+
+    class TransientThenFallbackModels:
+        def __init__(self):
+            self.calls = []
+
+        def generate_content(self, **kwargs):
+            model = kwargs.get("model")
+            self.calls.append(model)
+            if model == "gemini-3.8-flash":
+                raise RuntimeError("503 UNAVAILABLE. This model is currently experiencing high demand.")
+            return _Resp("OK from fallback model")
+
+    class FakeGeminiClient:
+        def __init__(self):
+            self.models = TransientThenFallbackModels()
+
+    provider = routes_export.llm_provider
+    orig_client = provider.gemini_client
+    orig_gemini_key = provider.gemini_key
+    orig_openai_key = provider.openai_key
+    orig_model = provider.gemini_model
+    try:
+        provider.gemini_key = "AIzaFakeTestKeyForUnitTest"
+        provider.openai_key = "key_InvalidPrefixTest"
+        provider.gemini_model = "gemini-3.8-flash"
+        provider.gemini_client = FakeGeminiClient()
+
+        text = provider.generate_text("Say hello")
+        assert text == "OK from fallback model"
+        assert provider.last_engine == "Gemini (gemini-2.5-flash)"
+        assert provider.last_error is None
+        assert provider.gemini_model == "gemini-2.5-flash"
+
+        # Reset back to 3.8-flash to verify test_connections() diagnostics + invalid OpenAI prefix warning
+        provider.gemini_model = "gemini-3.8-flash"
+        diag = provider.test_connections()
+        assert diag["gemini"]["ok"] is True
+        assert diag["gemini"]["model"] == "gemini-2.5-flash"
+        assert diag["openai"]["ok"] is False
+        assert "must start with 'sk-'" in diag["openai"]["message"]
+
+        # Verify clear_openai via settings API without network call
+        clear_resp = client.post(
+            "/api/export/settings/keys",
+            json={"clear_openai": True, "gemini_model": "gemini-2.5-flash"},
+        )
+        assert clear_resp.status_code == 200
+        clear_data = clear_resp.json()
+        assert clear_data["openai_configured"] is False
+        assert clear_data["gemini_model"] == "gemini-2.5-flash"
+    finally:
+        provider.gemini_client = orig_client
+        provider.gemini_key = orig_gemini_key
+        provider.openai_key = orig_openai_key
+        provider.gemini_model = orig_model
+        provider.last_engine = provider.get_active_provider_name()
+        provider.last_error = None
