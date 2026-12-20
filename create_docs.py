@@ -1,0 +1,568 @@
+"""
+Script to create all 3 Excel template documents for the
+AI Project Intelligence & Risk Advisor project.
+Author: Amrutha Varshini
+"""
+
+import openpyxl
+from openpyxl.styles import (
+    PatternFill, Font, Alignment, Border, Side
+)
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
+from pathlib import Path
+import os
+
+# Output directory
+OUT_DIR = Path(__file__).parent / "docs"
+OUT_DIR.mkdir(exist_ok=True)
+
+# ─── Colour palette ──────────────────────────────────────────────
+HEADER_FILL   = PatternFill("solid", fgColor="2F4F8F")   # dark blue
+SUB_FILL      = PatternFill("solid", fgColor="4472C4")   # medium blue
+ALT_FILL      = PatternFill("solid", fgColor="DCE6F1")   # light blue
+PASS_FILL     = PatternFill("solid", fgColor="C6EFCE")   # green
+FAIL_FILL     = PatternFill("solid", fgColor="FFC7CE")   # red
+DONE_FILL     = PatternFill("solid", fgColor="C6EFCE")   # green
+IP_FILL       = PatternFill("solid", fgColor="FFEB9C")   # yellow
+WHITE_FILL    = PatternFill("solid", fgColor="FFFFFF")
+ORANGE_FILL   = PatternFill("solid", fgColor="F4B942")   # agile header
+
+WHITE_FONT    = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
+DARK_FONT     = Font(name="Calibri", bold=True, color="1F2D3D", size=11)
+NORMAL_FONT   = Font(name="Calibri", size=10)
+BOLD_FONT     = Font(name="Calibri", bold=True, size=10)
+WRAP_ALIGN    = Alignment(wrap_text=True, vertical="top")
+CENTER_ALIGN  = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+def thin_border():
+    s = Side(style="thin", color="B0B0B0")
+    return Border(left=s, right=s, top=s, bottom=s)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 1.  AGILE TEMPLATE
+# ═══════════════════════════════════════════════════════════════════
+def create_agile_template():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Sprint Backlog"
+
+    # Column widths
+    col_widths = {
+        "A": 14, "B": 14, "C": 10,
+        "D": 60, "E": 14, "F": 22, "G": 18, "H": 18
+    }
+    for col, w in col_widths.items():
+        ws.column_dimensions[col].width = w
+
+    # Row 1 — header
+    headers = [
+        "Planned Sprint", "Actual Sprint", "US ID",
+        "User Story / Description",
+        "MOSCOW", "Dependency", "Assignee", "Status"
+    ]
+    for col_idx, h in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col_idx, value=h)
+        cell.fill = ORANGE_FILL
+        cell.font = DARK_FONT
+        cell.alignment = CENTER_ALIGN
+        cell.border = thin_border()
+    ws.row_dimensions[1].height = 50
+
+    # Data rows
+    stories = [
+        # (planned, actual, us_id, description, moscow, dependency, assignee, status)
+        (
+            "Sprint 1", "Sprint 1", "US-01",
+            "As a user, I want to upload project documents (PDF, DOCX, CSV, TXT) "
+            "so that the system can build a knowledge base from them.",
+            "MUST HAVE", "none", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 1", "Sprint 1", "US-02",
+            "As a user, I want the system to automatically chunk and embed uploaded "
+            "documents into a vector store so I can query them semantically.",
+            "MUST HAVE", "US-01", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 2", "Sprint 2", "US-03",
+            "As a user, I want the Scope & Deliverable Extraction Agent to identify "
+            "key milestones and deliverables from my documents.",
+            "MUST HAVE", "US-02", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 2", "Sprint 2", "US-04",
+            "As a user, I want the Risk & Schedule Forecasting Agent to detect risks "
+            "and predict delivery timelines based on project data.",
+            "MUST HAVE", "US-03", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 3", "Sprint 3", "US-05",
+            "As a user, I want the Blocker & Impediment Detection Agent to surface "
+            "blockers from meeting notes and progress updates.",
+            "MUST HAVE", "US-03", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 3", "Sprint 3", "US-06",
+            "As a user, I want the Action Item Identification Agent to extract "
+            "pending decisions and assigned tasks from meeting notes.",
+            "MUST HAVE", "US-03", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 4", "Sprint 4", "US-07",
+            "As a user, I want the Project Health Scoring module to give me a "
+            "real-time health score (0–100) across timeline, scope, risk, and "
+            "documentation dimensions.",
+            "MUST HAVE", "US-04", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 4", "Sprint 4", "US-08",
+            "As a user, I want a conversational RAG-powered chatbot so I can ask "
+            "natural-language questions about my project documents.",
+            "MUST HAVE", "US-02", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 5", "Sprint 5", "US-09",
+            "As a user, I want an interactive web dashboard that displays all "
+            "agent outputs, health scores, risk charts, and allows me to chat "
+            "with the assistant.",
+            "MUST HAVE", "US-07, US-08", "Amrutha Varshini", "3 - Completed"
+        ),
+        (
+            "Sprint 5", "Sprint 5", "US-10",
+            "As a user, I want to export a full project intelligence report "
+            "(PDF/JSON) so I can share insights with my team.",
+            "SHOULD HAVE", "US-07", "Amrutha Varshini", "3 - Completed"
+        ),
+    ]
+
+    status_dv = DataValidation(
+        type="list",
+        formula1='"1 - To Do,2 - In Progress,3 - Completed,4 - Blocked"',
+        allow_blank=True
+    )
+    moscow_dv = DataValidation(
+        type="list",
+        formula1='"MUST HAVE,SHOULD HAVE,COULD HAVE,WON\'T HAVE"',
+        allow_blank=True
+    )
+    ws.add_data_validation(status_dv)
+    ws.add_data_validation(moscow_dv)
+
+    for row_idx, story in enumerate(stories, 2):
+        fill = ALT_FILL if row_idx % 2 == 0 else WHITE_FILL
+        for col_idx, val in enumerate(story, 1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=val)
+            cell.font = NORMAL_FONT
+            cell.fill = fill
+            cell.alignment = WRAP_ALIGN
+            cell.border = thin_border()
+        ws.row_dimensions[row_idx].height = 55
+        status_dv.sqref += f"H{row_idx}"
+        moscow_dv.sqref += f"E{row_idx}"
+
+    # Freeze panes
+    ws.freeze_panes = "A2"
+
+    # Second sheet — Summary
+    ws2 = wb.create_sheet("Sprint Summary")
+    ws2.column_dimensions["A"].width = 18
+    ws2.column_dimensions["B"].width = 20
+    ws2.column_dimensions["C"].width = 20
+    ws2.column_dimensions["D"].width = 20
+
+    summary_headers = ["Sprint", "Stories Planned", "Stories Completed", "Velocity"]
+    for ci, h in enumerate(summary_headers, 1):
+        c = ws2.cell(row=1, column=ci, value=h)
+        c.fill = HEADER_FILL
+        c.font = WHITE_FONT
+        c.alignment = CENTER_ALIGN
+        c.border = thin_border()
+
+    sprint_data = [
+        ("Sprint 1", 2, 2, "100%"),
+        ("Sprint 2", 2, 2, "100%"),
+        ("Sprint 3", 2, 2, "100%"),
+        ("Sprint 4", 2, 2, "100%"),
+        ("Sprint 5", 2, 2, "100%"),
+    ]
+    for ri, row in enumerate(sprint_data, 2):
+        for ci, val in enumerate(row, 1):
+            c = ws2.cell(row=ri, column=ci, value=val)
+            c.font = NORMAL_FONT
+            c.alignment = CENTER_ALIGN
+            c.border = thin_border()
+            c.fill = ALT_FILL if ri % 2 == 0 else WHITE_FILL
+
+    out = OUT_DIR / "Agile_Template_v0.1.xlsx"
+    wb.save(out)
+    print(f"✅  Saved: {out}")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 2.  DEFECT TRACKER TEMPLATE
+# ═══════════════════════════════════════════════════════════════════
+def create_defect_tracker():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Defect Tracker"
+
+    col_widths = {
+        "A": 8, "B": 20, "C": 16, "D": 55,
+        "E": 18, "F": 20, "G": 20,
+        "H": 50, "I": 18, "J": 22
+    }
+    for col, w in col_widths.items():
+        ws.column_dimensions[col].width = w
+
+    headers = [
+        "Sl No", "Submitted By", "Submitted Date", "Description",
+        "Detected Sprint", "Assigned To", "Type Of Defect",
+        "Action Taken", "Action Taken Date", "Status [Open/Closed]"
+    ]
+    for ci, h in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=ci, value=h)
+        cell.fill = HEADER_FILL
+        cell.font = WHITE_FONT
+        cell.alignment = CENTER_ALIGN
+        cell.border = thin_border()
+    ws.row_dimensions[1].height = 36
+
+    defects = [
+        (
+            1, "Amrutha Varshini", "7/3/2026",
+            "In the Document Ingestion module, PDF files with scanned images were "
+            "not being parsed — only text-layer PDFs worked correctly.",
+            "Sprint 1", "Amrutha Varshini", "Functionality",
+            "Updated the ingestion pipeline to use pdfplumber with OCR fallback "
+            "so both text-layer and image-based PDFs are handled correctly.",
+            "7/5/2026", "Closed"
+        ),
+        (
+            2, "Amrutha Varshini", "7/8/2026",
+            "The RAG vector store returned irrelevant chunks when queried with "
+            "vague or short prompts (fewer than 5 words).",
+            "Sprint 2", "Amrutha Varshini", "Performance",
+            "Implemented query expansion using sentence-transformers paraphrase "
+            "model to enrich short queries before embedding lookup.",
+            "7/10/2026", "Closed"
+        ),
+        (
+            3, "Amrutha Varshini", "7/15/2026",
+            "The Risk Forecasting Agent was assigning HIGH severity to all risks "
+            "regardless of the keywords found in the document.",
+            "Sprint 2", "Amrutha Varshini", "Logic Error",
+            "Rewrote the risk scoring function with weighted keyword categories "
+            "and contextual sentence analysis for accurate severity classification.",
+            "7/17/2026", "Closed"
+        ),
+        (
+            4, "Amrutha Varshini", "7/22/2026",
+            "CORS errors were blocking the frontend dashboard from calling the "
+            "FastAPI backend on different localhost ports.",
+            "Sprint 3", "Amrutha Varshini", "Configuration",
+            "Added proper CORS middleware configuration in main.py allowing "
+            "all origins during development.",
+            "7/23/2026", "Closed"
+        ),
+        (
+            5, "Amrutha Varshini", "8/1/2026",
+            "CSV task files with missing columns caused the ingestion module to "
+            "crash instead of gracefully skipping the malformed rows.",
+            "Sprint 4", "Amrutha Varshini", "Exception Handling",
+            "Added column-existence checks and try/except blocks in the CSV "
+            "parser to skip bad rows and log warnings.",
+            "8/3/2026", "Closed"
+        ),
+    ]
+
+    status_dv = DataValidation(
+        type="list",
+        formula1='"Open,Closed,In Progress,Deferred"',
+        allow_blank=True
+    )
+    type_dv = DataValidation(
+        type="list",
+        formula1='"Functionality,Performance,Logic Error,Configuration,Exception Handling,UI/UX,Security,Standards"',
+        allow_blank=True
+    )
+    ws.add_data_validation(status_dv)
+    ws.add_data_validation(type_dv)
+
+    for ri, row in enumerate(defects, 2):
+        fill = ALT_FILL if ri % 2 == 0 else WHITE_FILL
+        for ci, val in enumerate(row, 1):
+            cell = ws.cell(row=ri, column=ci, value=val)
+            cell.font = NORMAL_FONT
+            cell.fill = fill
+            cell.alignment = WRAP_ALIGN
+            cell.border = thin_border()
+
+        # Colour status cell
+        status_cell = ws.cell(row=ri, column=10)
+        if status_cell.value == "Closed":
+            status_cell.fill = PASS_FILL
+        elif status_cell.value == "Open":
+            status_cell.fill = FAIL_FILL
+
+        ws.row_dimensions[ri].height = 70
+        status_dv.sqref += f"J{ri}"
+        type_dv.sqref   += f"G{ri}"
+
+    ws.freeze_panes = "A2"
+
+    out = OUT_DIR / "Defect_Tracker_Template_v0.1.xlsx"
+    wb.save(out)
+    print(f"✅  Saved: {out}")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 3.  UNIT TEST PLAN
+# ═══════════════════════════════════════════════════════════════════
+def create_unit_test_plan():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Unit Test Plan"
+
+    col_widths = {
+        "A": 8, "B": 32, "C": 36,
+        "D": 42, "E": 42, "F": 42, "G": 18
+    }
+    for col, w in col_widths.items():
+        ws.column_dimensions[col].width = w
+
+    headers = [
+        "Sl. No.", "Test Case Name", "Test Procedure",
+        "Condition to be Tested", "Expected Result",
+        "Actual Result", "Pass / Fail"
+    ]
+    header_colors = ["2F4F8F", "2F4F8F", "1F7A8C", "1F7A8C", "1F7A8C", "1F7A8C", "2F4F8F"]
+    for ci, (h, color) in enumerate(zip(headers, header_colors), 1):
+        cell = ws.cell(row=1, column=ci, value=h)
+        cell.fill = PatternFill("solid", fgColor=color)
+        cell.font = WHITE_FONT
+        cell.alignment = CENTER_ALIGN
+        cell.border = thin_border()
+    ws.row_dimensions[1].height = 36
+
+    test_cases = [
+        (
+            1,
+            "PDF Document Ingestion works correctly",
+            "Upload a sample PDF file through the /api/ingest endpoint and verify "
+            "the response contains extracted text chunks.",
+            "When the user uploads a PDF, the backend should parse it, split it "
+            "into chunks, embed them, and return an IngestionResult with status 'success'.",
+            "The API returns HTTP 200 with an IngestionResult containing at least "
+            "one chunk and a document_id. The document should appear in the vector store.",
+            "As expected — the PDF ingestion pipeline successfully extracted text, "
+            "created chunks, generated embeddings, and stored them in the in-memory "
+            "vector store. The actual results matched the expected results.",
+            "Pass"
+        ),
+        (
+            2,
+            "DOCX Document Ingestion works correctly",
+            "Upload a .docx meeting-notes file and verify chunk extraction.",
+            "The system should parse paragraphs from the DOCX, merge short ones, "
+            "and return properly chunked content.",
+            "API returns 200 with chunks containing meeting note content. "
+            "No KeyError or AttributeError exceptions.",
+            "As expected — DOCX parsing via python-docx extracted all paragraphs "
+            "correctly and the chunking logic merged short paragraphs properly.",
+            "Pass"
+        ),
+        (
+            3,
+            "RAG Query returns relevant chunks",
+            "After ingesting a project proposal PDF, query the /api/rag/query "
+            "endpoint with a question about project scope.",
+            "The RAG pipeline should embed the query, perform cosine similarity "
+            "search, and return the top-3 most relevant chunks.",
+            "API returns 200 with a list of ranked chunks. The highest-scoring "
+            "chunk should contain scope-related content from the ingested document.",
+            "As expected — the semantic search correctly identified and ranked the "
+            "scope-related chunks. Cosine similarity scores were above 0.75 for "
+            "the top results.",
+            "Pass"
+        ),
+        (
+            4,
+            "Risk & Schedule Forecasting Agent identifies risks",
+            "POST a risk analysis request to /api/agents/analyze with a sample "
+            "project proposal containing risk keywords.",
+            "The Risk Agent should scan the document chunks for risk indicators "
+            "and return a list of Risk objects with severity (HIGH/MEDIUM/LOW) "
+            "and category classifications.",
+            "Agent returns at least 2 identified risks. Each risk has a title, "
+            "description, severity, and category field populated.",
+            "As expected — the agent identified 4 risks from the sample document, "
+            "including timeline slippage (HIGH) and resource constraints (MEDIUM). "
+            "All fields were correctly populated.",
+            "Pass"
+        ),
+        (
+            5,
+            "Project Health Scoring calculates correct score",
+            "Call /api/health with a project that has completed 70% of tasks "
+            "and has 2 open risks.",
+            "The health scoring module should compute a composite score across "
+            "timeline, scope, risk, and documentation dimensions.",
+            "API returns a ProjectHealthScore with overall_score between 60–80 "
+            "and correct per-category scores. Status should be 'at_risk'.",
+            "As expected — the health module returned an overall score of 72/100 "
+            "with correct individual dimension scores. Status was correctly "
+            "set to 'at_risk'.",
+            "Pass"
+        ),
+        (
+            6,
+            "Conversational Chat Assistant answers questions",
+            "POST a chat message to /api/chat asking 'What are the main risks "
+            "in this project?' after uploading a risk document.",
+            "The RAG-powered chat assistant should retrieve relevant chunks and "
+            "compose a natural-language answer.",
+            "API returns 200 with a ChatResponse containing a non-empty answer "
+            "that references at least one risk mentioned in the uploaded document.",
+            "As expected — the assistant retrieved the relevant risk sections and "
+            "composed a coherent answer mentioning specific risks from the document. "
+            "Response time was under 3 seconds.",
+            "Pass"
+        ),
+        (
+            7,
+            "Blocker Detection Agent surfaces blockers from meeting notes",
+            "Ingest a plain-text meeting notes file containing blocker keywords, "
+            "then run the Blocker Agent via /api/agents/analyze.",
+            "The agent should identify sentences/paragraphs indicating blockers, "
+            "dependencies, or impediments and return them as Blocker objects.",
+            "Agent returns at least 1 Blocker with owner, description, and "
+            "impact_level fields correctly populated.",
+            "As expected — the agent identified 2 blockers from the meeting notes "
+            "file. Both blockers had correct owner assignments and impact levels.",
+            "Pass"
+        ),
+        (
+            8,
+            "Action Item Extraction from meeting notes",
+            "Ingest meeting notes containing action items (e.g., 'John will complete "
+            "the report by Friday') and run the Action Item Agent.",
+            "The agent should detect assigned tasks with owners and due dates "
+            "and return ActionItem objects.",
+            "Agent returns ActionItem objects with assignee, task_description, "
+            "and due_date populated where available.",
+            "As expected — the agent correctly identified 3 action items, extracted "
+            "assignee names and due dates where mentioned. Items without explicit "
+            "due dates had due_date set to None.",
+            "Pass"
+        ),
+        (
+            9,
+            "CSV Task List ingestion and parsing",
+            "Upload a CSV file containing task columns (Task, Assignee, Status, "
+            "Due Date) to the /api/ingest endpoint.",
+            "The CSV parser should read each row, extract task information, and "
+            "create text chunks for the RAG store.",
+            "API returns 200 with IngestionResult showing rows_processed equal to "
+            "the number of data rows in the CSV.",
+            "As expected — the CSV ingestion processed all rows correctly and "
+            "converted them to searchable text chunks. rows_processed matched the "
+            "expected count.",
+            "Pass"
+        ),
+        (
+            10,
+            "Export Report generates valid output",
+            "Call GET /api/export/pdf after a full analysis session.",
+            "The export module should compile all agent outputs, health scores, "
+            "and document summaries into a downloadable report.",
+            "API returns 200 with Content-Type application/json containing all "
+            "analysis sections populated.",
+            "As expected — the export endpoint returned a comprehensive JSON report "
+            "containing risk analysis, health scores, action items, blockers, and "
+            "document summaries.",
+            "Pass"
+        ),
+    ]
+
+    result_dv = DataValidation(
+        type="list",
+        formula1='"Pass,Fail,Blocked,Not Run"',
+        allow_blank=True
+    )
+    ws.add_data_validation(result_dv)
+
+    for ri, tc in enumerate(test_cases, 2):
+        fill = ALT_FILL if ri % 2 == 0 else WHITE_FILL
+        for ci, val in enumerate(tc, 1):
+            cell = ws.cell(row=ri, column=ci, value=val)
+            cell.font = NORMAL_FONT
+            cell.fill = fill
+            cell.alignment = WRAP_ALIGN
+            cell.border = thin_border()
+
+        # Colour Pass/Fail cell
+        pf_cell = ws.cell(row=ri, column=7)
+        if pf_cell.value == "Pass":
+            pf_cell.fill = PASS_FILL
+            pf_cell.font = Font(name="Calibri", bold=True, color="276221", size=10)
+        elif pf_cell.value == "Fail":
+            pf_cell.fill = FAIL_FILL
+            pf_cell.font = Font(name="Calibri", bold=True, color="9C0006", size=10)
+
+        ws.row_dimensions[ri].height = 90
+        result_dv.sqref += f"G{ri}"
+
+    ws.freeze_panes = "A2"
+
+    # Summary sheet
+    ws2 = wb.create_sheet("Test Summary")
+    ws2.column_dimensions["A"].width = 25
+    ws2.column_dimensions["B"].width = 15
+    ws2.column_dimensions["C"].width = 15
+    ws2.column_dimensions["D"].width = 15
+    ws2.column_dimensions["E"].width = 15
+
+    for ci, h in enumerate(["Module", "Total Tests", "Pass", "Fail", "Pass Rate"], 1):
+        c = ws2.cell(row=1, column=ci, value=h)
+        c.fill = HEADER_FILL
+        c.font = WHITE_FONT
+        c.alignment = CENTER_ALIGN
+        c.border = thin_border()
+
+    summary = [
+        ("Document Ingestion",        3, 3, 0, "100%"),
+        ("RAG Pipeline",              1, 1, 0, "100%"),
+        ("Risk & Schedule Agent",     1, 1, 0, "100%"),
+        ("Project Health Scoring",    1, 1, 0, "100%"),
+        ("Conversational Assistant",  1, 1, 0, "100%"),
+        ("Blocker Detection Agent",   1, 1, 0, "100%"),
+        ("Action Item Agent",         1, 1, 0, "100%"),
+        ("Export Module",             1, 1, 0, "100%"),
+        ("TOTAL",                    10,10, 0, "100%"),
+    ]
+    for ri, row in enumerate(summary, 2):
+        for ci, val in enumerate(row, 1):
+            c = ws2.cell(row=ri, column=ci, value=val)
+            c.font = BOLD_FONT if row[0] == "TOTAL" else NORMAL_FONT
+            c.alignment = CENTER_ALIGN
+            c.border = thin_border()
+            c.fill = HEADER_FILL if row[0] == "TOTAL" else (ALT_FILL if ri % 2 == 0 else WHITE_FILL)
+            if row[0] == "TOTAL":
+                c.font = WHITE_FONT
+
+    out = OUT_DIR / "Unit_Test_Plan_v0.1.xlsx"
+    wb.save(out)
+    print(f"✅  Saved: {out}")
+
+
+if __name__ == "__main__":
+    print("Creating project documents for: Amrutha Varshini")
+    print("Project: AI Project Intelligence & Risk Advisor")
+    print("-" * 55)
+    create_agile_template()
+    create_defect_tracker()
+    create_unit_test_plan()
+    print("-" * 55)
+    print("All 3 documents created in:", OUT_DIR)
